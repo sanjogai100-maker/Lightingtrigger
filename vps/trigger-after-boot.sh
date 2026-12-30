@@ -17,6 +17,9 @@ LOCK_FILE="${TRIGGER_LOCK_FILE:-$HOME/vps/trigger.lock}"
 API_URL="https://api.github.com/repos/${REPO}/dispatches"
 
 mkdir -p "$(dirname "$LOG_FILE")" "$(dirname "$LOCK_FILE")"
+if [[ -f "$TOKEN_FILE" ]]; then
+  chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+fi
 exec >>"$LOG_FILE" 2>&1
 
 log() {
