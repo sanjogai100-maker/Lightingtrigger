@@ -19,8 +19,6 @@ jobs:
     timeout-minutes: 30
     env:
       LIGHTNING_TEAMSPACE: default-project
-      LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
-      LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
       STUDIO_NAME: ai
     steps:
       - name: Install Lightning CLI
@@ -30,6 +28,9 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Configure Lightning credentials
+        env:
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
+          LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
           set -euo pipefail
           if [ -n "${LIGHTNING_API_KEY:-}" ]; then
@@ -39,13 +40,14 @@ jobs:
             mkdir -p "$HOME/.lightning"
             printf '%s' "$LIGHTNING_LOGIN_JSON" > "$HOME/.lightning/login.json"
             chmod 600 "$HOME/.lightning/login.json"
-            unset LIGHTNING_LOGIN_JSON
           else
             echo "::error::Missing repository secret: set LIGHTNING_API_KEY (preferred) or LIGHTNING_LOGIN_JSON."
             exit 1
           fi
 
       - name: Restart Studio and wait until running
+        env:
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
@@ -113,3 +115,20 @@ jobs:
 
           echo "Final Studio status:"
           lightning studio status "$STUDIO_NAME"
+
+      - name: Persist refreshed Lightning login
+        if: always()
+        env:
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ! -s "$HOME/.lightning/login.json" ]; then
+            exit 0
+          fi
+          if [ -z "${GH_SECRETS_TOKEN:-}" ]; then
+            echo "::error::Lightning login was used, but GH_SECRETS_TOKEN is missing. Add a fine-grained PAT with Secrets: Read and write so the rotated refresh token can be saved."
+            exit 1
+          fi
+          export GH_TOKEN="$GH_SECRETS_TOKEN"
+          gh secret set LIGHTNING_LOGIN_JSON --repo "$GITHUB_REPOSITORY" < "$HOME/.lightning/login.json"
+          echo "Persisted refreshed Lightning login to LIGHTNING_LOGIN_JSON."
