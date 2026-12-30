@@ -1,0 +1,115 @@
+name: Lightning Studio Keepalive
+
+on:
+  repository_dispatch:
+    types: [restart-studio]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lightning-studio-keepalive
+  cancel-in-progress: false
+
+jobs:
+  restart:
+    name: Restart Lightning Studio ai
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      LIGHTNING_TEAMSPACE: default-project
+      LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
+      LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+      STUDIO_NAME: ai
+    steps:
+      - name: Install Lightning CLI
+        run: |
+          set -euo pipefail
+          curl -LsSf https://lightning.ai/cli/install.sh | env LIGHTNING_CLI_NO_MODIFY_PATH=1 sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Configure Lightning credentials
+        run: |
+          set -euo pipefail
+          if [ -n "${LIGHTNING_API_KEY:-}" ]; then
+            echo "Using repository secret LIGHTNING_API_KEY."
+          elif [ -n "${LIGHTNING_LOGIN_JSON:-}" ]; then
+            echo "Using repository secret LIGHTNING_LOGIN_JSON."
+            mkdir -p "$HOME/.lightning"
+            printf '%s' "$LIGHTNING_LOGIN_JSON" > "$HOME/.lightning/login.json"
+            chmod 600 "$HOME/.lightning/login.json"
+            unset LIGHTNING_LOGIN_JSON
+          else
+            echo "::error::Missing repository secret: set LIGHTNING_API_KEY (preferred) or LIGHTNING_LOGIN_JSON."
+            exit 1
+          fi
+
+      - name: Restart Studio and wait until running
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+
+          get_status() {
+            local out
+            out="$(lightning studio status "$STUDIO_NAME" -o 'template={{.status}}' 2>/dev/null || true)"
+            printf '%s' "$out" | tr -d '[:space:]'
+          }
+
+          wait_for_status() {
+            local wanted="$1" attempts="$2" delay="$3" status="" i
+            for ((i = 1; i <= attempts; i++)); do
+              status="$(get_status)"
+              echo "status: ${status:-<unknown>} (attempt $i/$attempts)"
+              if [ "$status" = "$wanted" ]; then
+                return 0
+              fi
+              sleep "$delay"
+            done
+            echo "::error::Timed out waiting for Studio '$STUDIO_NAME' to become '$wanted' (last status: '${status:-unknown}')."
+            return 1
+          }
+
+          lightning auth status || true
+
+          status="$(get_status)"
+          if [ -z "$status" ]; then
+            echo "::error::Could not read Studio status. Check the Lightning credentials and teamspace."
+            exit 1
+          fi
+          echo "Initial Studio status: $status"
+
+          case "$status" in
+            running)
+              echo "Stopping Studio..."
+              lightning studio stop "$STUDIO_NAME"
+              wait_for_status stopped 60 5
+              ;;
+            pending)
+              echo "Studio is pending; waiting before stop..."
+              wait_for_status running 24 5
+              echo "Stopping Studio..."
+              lightning studio stop "$STUDIO_NAME"
+              wait_for_status stopped 60 5
+              ;;
+            stopping)
+              echo "Studio is already stopping; waiting for it to stop..."
+              wait_for_status stopped 60 5
+              ;;
+            stopped)
+              echo "Studio is already stopped."
+              ;;
+            *)
+              echo "::warning::Unexpected status '$status'; attempting stop."
+              lightning studio stop "$STUDIO_NAME" || true
+              wait_for_status stopped 60 5
+              ;;
+          esac
+
+          echo "Starting Studio..."
+          lightning studio start "$STUDIO_NAME"
+          echo "Start command returned; verifying Studio is running..."
+          wait_for_status running 60 5
+
+          echo "Final Studio status:"
+          lightning studio status "$STUDIO_NAME"
