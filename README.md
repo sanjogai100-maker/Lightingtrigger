@@ -32,15 +32,14 @@ Create a **fine-grained GitHub PAT**:
 
 ### 3. Install the boot timer inside the Studio
 
-From the old sandbox (or inside the Studio itself):
+From the old sandbox, fetch the repo onto the Studio and run the installer with a TTY so the token prompt works:
 
 ```bash
-git clone https://github.com/sanjogai100-maker/Lightingtrigger ~/Lightingtrigger 2>/dev/null \
-  || git -C ~/Lightingtrigger pull --ff-only
-bash ~/Lightingtrigger/vps/install-trigger.sh
+ssh -t ai 'git clone https://github.com/sanjogai100-maker/Lightingtrigger ~/Lightingtrigger 2>/dev/null || git -C ~/Lightingtrigger pull --ff-only'
+ssh -t ai 'bash ~/Lightingtrigger/vps/install-trigger.sh'
 ```
 
-(If you run it from the sandbox, replace `bash ...` with `ssh ai 'bash ~/Lightingtrigger/vps/install-trigger.sh'`.)
+Or run the same two commands inside the Studio terminal itself (without the `ssh -t ai ...` wrapper).
 
 The installer:
 
