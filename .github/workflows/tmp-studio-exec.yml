@@ -7,21 +7,30 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: List teamspace drive
+      - name: Test app URL auth
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
-          LIGHTNING_TEAMSPACE: default-project
         run: |
-          set -euo pipefail
-          curl -LsSf https://lightning.ai/cli/install.sh | env LIGHTNING_CLI_NO_MODIFY_PATH=1 sh >/dev/null 2>&1
-          export PATH="$HOME/.local/bin:$PATH"
-          mkdir -p "$HOME/.lightning"
-          printf '%s' "$LIGHTNING_LOGIN_JSON" > "$HOME/.lightning/login.json"
-          chmod 600 "$HOME/.lightning/login.json"
-          lightning auth status 2>&1 | sed -n '1,8p'
-          echo "=== ls root ==="
-          lightning ls 'lit:///' 2>&1 | head -40 || true
-          echo "=== ls studios ==="
-          lightning ls 'lit:///studios' 2>&1 | head -40 || true
-          echo "=== ls this_studio ==="
-          lightning ls 'lit:///studios/this_studio' 2>&1 | head -40 || true
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error, urllib.parse
+          login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
+          token = login['access_token']
+          app = 'https://7501-01mb3zcwg1hvjgqs3224paeh8r-app.studios.litng.ai/'
+          tests = [
+              ('none', {}),
+              ('bearer', {'Authorization': 'Bearer ' + token}),
+              ('cookie_session', {'Cookie': 'session=' + token}),
+              ('cookie_lightning_session', {'Cookie': 'lightning_session=' + token}),
+              ('cookie_token', {'Cookie': 'token=' + token}),
+              ('x_lightning_api_key', {'X-Lightning-API-Key': token}),
+          ]
+          for name, headers in tests:
+              req = urllib.request.Request(app, headers={'User-Agent': 'Mozilla/5.0', **headers})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      b = r.read(200)
+                      print(name, r.status, r.headers.get('content-type'), b[:100])
+              except urllib.error.HTTPError as e:
+                  b = e.read(150)
+                  print(name, e.code, b[:120])
+          PY
