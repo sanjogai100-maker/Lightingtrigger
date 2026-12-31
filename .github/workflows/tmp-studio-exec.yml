@@ -7,13 +7,12 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe endpoints variants
+      - name: Probe login token APIs
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
-          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error
+          import json, os, urllib.request, urllib.error, urllib.parse
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
@@ -21,37 +20,43 @@ jobs:
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
 
-          def call(token, method, path, body=None):
+          def call(method, path, body=None, raw=False):
               data = json.dumps(body).encode() if body is not None else None
               req = urllib.request.Request(base + path, data=data, method=method, headers={
-                  'Authorization': 'Bearer ' + token,
-                  'Accept': 'application/json',
+                  'Authorization': 'Bearer ' + tok,
+                  'Accept': 'application/json, */*',
                   'Content-Type': 'application/json',
                   'User-Agent': 'lightning-cli',
               })
               try:
                   with urllib.request.urlopen(req, timeout=30) as r:
-                      return r.status, r.read().decode('utf-8', 'replace')
+                      b = r.read()
+                      return r.status, (b if raw else b.decode('utf-8', 'replace'))
               except urllib.error.HTTPError as e:
-                  return e.code, e.read().decode('utf-8', 'replace')
+                  b = e.read()
+                  return e.code, (b if raw else b.decode('utf-8', 'replace'))
               except Exception as e:
                   return -1, str(e)
 
-          for label, t in [('login', tok), ('apikey', os.environ.get('LIGHTNING_API_KEY', ''))]:
-              st, b = call(t, 'GET', '/v1/auth/whoami')
-              print('WHOAMI', label, st, b[:800].replace('\n', ' '))
+          st, b = call('GET', f'/v1/projects/{proj}/cloudspaces/{cs}')
+          print('CS', st, b[:800].replace('\n', ' '))
+          if st == 200:
+              d = json.loads(b)
+              print('CODE_STATUS', json.dumps(d.get('codeStatus'))[:1200])
 
-          for typ in ['ENDPOINT_PLUGIN_PORT', 'ENDPOINT_PLUGIN_API']:
-              body = {
-                  'name': 'ocstudio-' + typ.lower(),
-                  'ports': ['4096'],
-                  'auth': {'enabled': False},
-                  'cloudspace': {'cloudspaceId': cs, 'port': 4096, 'type': typ, 'autoStart': False},
-                  'visibility': {'level': 'ENDPOINT_VISIBILITY_LEVEL_OWNER'},
-              }
-              st, b = call(tok, 'POST', f'/v1/projects/{proj}/endpoints', body)
-              print('CREATE', typ, st, b[:1200].replace('\n', ' '))
+          st, b = call('POST', f'/v1/projects/{proj}/cloudspaces/{cs}/execute', {'command': 'echo EXECOK', 'detached': True})
+          print('EXEC', st, b[:800].replace('\n', ' '))
 
-          st, b = call(tok, 'GET', f'/v1/projects/{proj}/studioapp/jobs?cloudspaceIds={cs}')
-          print('STUDIOJOBS', st, b[:1500].replace('\n', ' '))
+          st, b = call('GET', f'/v1/projects/{proj}/endpoints?cloudspaceId={cs}')
+          print('ENDPOINTS', st, b[:300].replace('\n', ' '))
+
+          for p in ['teamspace/studios/this_studio/.config/opencode', '.config/opencode', '~/.config/opencode']:
+              ep = urllib.parse.quote(p, safe='/')
+              st, b = call('GET', f'/v1/projects/{proj}/artifacts/cloudspaces/{cs}/trees/{ep}')
+              print('TREE', p, st, b[:400].replace('\n', ' '))
+
+          for p in ['teamspace/studios/this_studio/.config/opencode/service.json', '.config/opencode/service.json']:
+              ep = urllib.parse.quote(p, safe='/')
+              st, b = call('GET', f'/v1/projects/{proj}/artifacts/cloudspaces/{cs}/blobs/{ep}')
+              print('BLOB', p, st, b[:300].replace('\n', ' '))
           PY
