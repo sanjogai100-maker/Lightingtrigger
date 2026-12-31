@@ -7,139 +7,51 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe attach pty
+      - name: Probe endpoints API
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
         run: |
           python3 - <<'PY'
-          import json, os, socket, ssl, base64, urllib.parse, urllib.request, time
+          import json, os, urllib.request, urllib.error
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
-          token = login['access_token']
           base = login['url'].rstrip('/')
-          host = urllib.parse.urlsplit(base).hostname
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
-          cluster = 'gcp-lightning-public-prod'
 
-          # fetch cloudspace for candidate ids / status
-          hdr = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'User-Agent': 'lightning-cli'}
-          def http_get(path):
-              req = urllib.request.Request(base + path, headers=hdr)
+          def call(token, method, path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(base + path, data=data, method=method, headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Accept': 'application/json',
+                  'Content-Type': 'application/json',
+                  'User-Agent': 'lightning-cli',
+              })
               try:
                   with urllib.request.urlopen(req, timeout=30) as r:
-                      return r.status, r.read()
+                      return r.status, r.read().decode('utf-8', 'replace')
               except urllib.error.HTTPError as e:
-                  return e.code, e.read()
-          st, b = http_get(f'/v1/projects/{proj}/cloudspaces/{cs}')
-          candidates = ['01mb5vt8hejjzxywdjshyf8n6r', '4549254256600517226', cs]
-          if st == 200:
-              d = json.loads(b)
-              for k in ('sandbox', 'imageStatus', 'state', 'name', 'userMetadata', 'stopDetail', 'stopPhase', 'stopReason'):
-                  if k in d:
-                      print('CS_INFO', k, json.dumps(d[k])[:500])
-              # scan for machineId-like fields
-              def walk(o, prefix=''):
-                  if isinstance(o, dict):
-                      for k, v in o.items():
-                          if 'machine' in k.lower() or k.lower() in ('instanceid','cloudspaceinstanceid'):
-                              print('CS_IDFIELD', prefix+k, str(v)[:120])
-                          if isinstance(v, (dict, list)): walk(v, prefix+k+'.')
-                  elif isinstance(o, list):
-                      for i, v in enumerate(o[:10]): walk(v, prefix)
-              walk(d)
-
-          def recv_exact(s, n):
-              buf = b''
-              while len(buf) < n:
-                  chunk = s.recv(n - len(buf))
-                  if not chunk:
-                      break
-                  buf += chunk
-              return buf
-
-          def ws_send(s, text):
-              payload = text.encode()
-              mask = os.urandom(4)
-              hdr = bytearray([0x81])
-              n = len(payload)
-              if n < 126:
-                  hdr.append(0x80 | n)
-              elif n < 65536:
-                  hdr.append(0x80 | 126); hdr += n.to_bytes(2, 'big')
-              else:
-                  hdr.append(0x80 | 127); hdr += n.to_bytes(8, 'big')
-              hdr += mask
-              masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
-              s.sendall(bytes(hdr) + masked)
-
-          def ws_read(s, timeout=3.0):
-              s.settimeout(timeout)
-              out = []
-              try:
-                  while True:
-                      h = recv_exact(s, 2)
-                      if len(h) < 2:
-                          break
-                      b1, b2 = h[0], h[1]
-                      opcode = b1 & 0x0f
-                      masked = b2 & 0x80
-                      ln = b2 & 0x7f
-                      if ln == 126:
-                          ln = int.from_bytes(recv_exact(s, 2), 'big')
-                      elif ln == 127:
-                          ln = int.from_bytes(recv_exact(s, 8), 'big')
-                      mask = recv_exact(s, 4) if masked else b''
-                      data = recv_exact(s, ln)
-                      if masked:
-                          data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-                      if opcode == 8:
-                          out.append(('CLOSE', data[:100]))
-                          break
-                      if opcode in (1, 2):
-                          out.append(('TEXT', data))
-                      elif opcode == 9:
-                          # ping -> pong
-                          pass
-              except socket.timeout:
-                  pass
+                  return e.code, e.read().decode('utf-8', 'replace')
               except Exception as e:
-                  out.append(('ERR', str(e).encode()[:100]))
-              return out
+                  return -1, str(e)
 
-          for mid in candidates:
-              path = f'/v1/clusters/{cluster}/machines/{mid}/attach?sessionName=probe-{mid[-4:]}&cols=80&rows=24&restore=false'
-              key = base64.b64encode(os.urandom(16)).decode()
-              req = (f'GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                     f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n'
-                     f'Authorization: Bearer {token}\r\nUser-Agent: lightning-cli\r\nAccept: */*\r\n\r\n')
-              try:
-                  ctx = ssl.create_default_context()
-                  raw = socket.create_connection((host, 443), timeout=15)
-                  s = ctx.wrap_socket(raw, server_hostname=host)
-                  s.settimeout(15)
-                  s.sendall(req.encode())
-                  resp = b''
-                  while b'\r\n\r\n' not in resp and len(resp) < 8192:
-                      chunk = s.recv(4096)
-                      if not chunk:
-                          break
-                      resp += chunk
-                  head, _, rest = resp.partition(b'\r\n\r\n')
-                  first = head.split(b'\r\n')[0].decode('utf-8', 'replace')
-                  print('ATTACH', mid, 'STATUS', first)
-                  if b' 101 ' in first.encode():
-                      # read initial banner briefly
-                      msgs = ws_read(s, 2.0)
-                      ws_send(s, 'echo PROBE_ATTACH_OK\n')
-                      msgs += ws_read(s, 3.0)
-                      ws_send(s, 'exit\n')
-                      for typ, data in msgs[:8]:
-                          txt = data.decode('utf-8', 'replace').replace('\r', '')
-                          print('ATTACH_MSG', mid, typ, repr(txt[:200]))
-                  else:
-                      print('ATTACH_BODY', mid, head[:500].decode('utf-8', 'replace').replace('\n', ' '))
-                  s.close()
-              except Exception as e:
-                  print('ATTACH_ERR', mid, str(e)[:200])
+          for label, tok in [('login', login['access_token']), ('apikey', os.environ.get('LIGHTNING_API_KEY', ''))]:
+              if not tok:
+                  print('TOK', label, 'missing'); continue
+              st, b = call(tok, 'GET', f'/v1/projects/{proj}/endpoints?cloudspaceId={cs}')
+              print('LIST', label, st, b[:1200].replace('\n', ' '))
+              if st == 200:
+                  break
+
+          tok = login['access_token']
+          body = {
+              'name': 'ocstudio-tmp',
+              'ports': [4096],
+              'auth': {'enabled': False},
+              'cloudspace': {'cloudspaceId': cs, 'port': 4096, 'type': 'ENDPOINT_UNSPECIFIED', 'autoStart': False},
+              'visibility': {'level': 'ENDPOINT_VISIBILITY_LEVEL_OWNER'},
+          }
+          st, b = call(tok, 'POST', f'/v1/projects/{proj}/endpoints', body)
+          print('CREATE', st, b[:2500].replace('\n', ' '))
           PY
