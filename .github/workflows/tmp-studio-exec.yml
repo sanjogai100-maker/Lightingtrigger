@@ -7,7 +7,7 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe artifacts trees and config
+      - name: List project artifact tree
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
@@ -20,12 +20,10 @@ jobs:
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
 
-          def call(method, path, body=None):
-              data = json.dumps(body).encode() if body is not None else None
-              req = urllib.request.Request(base + path, data=data, method=method, headers={
+          def call(path):
+              req = urllib.request.Request(base + path, headers={
                   'Authorization': 'Bearer ' + tok,
                   'Accept': 'application/json, */*',
-                  'Content-Type': 'application/json',
                   'User-Agent': 'lightning-cli',
               })
               try:
@@ -36,16 +34,11 @@ jobs:
               except Exception as e:
                   return -1, str(e)
 
-          st, b = call('GET', '/v1/config')
-          print('CONFIG', st, b[:1500].replace('\n', ' '))
-
-          for p in ['', 'teamspace/studios/this_studio/.config/opencode', 'teamspace/studios/this_studio', '.config/opencode', 'studios/this_studio/.config/opencode']:
+          def tree(p):
               ep = urllib.parse.quote(p, safe='/')
-              st, b = call('GET', f'/v1/projects/{proj}/artifacts/trees/{ep}')
-              print('PTREE', repr(p), st, b[:600].replace('\n', ' '))
+              return call(f'/v1/projects/{proj}/artifacts/trees/{ep}')
 
-          for p in ['teamspace/studios/this_studio/.config/opencode/service.json', 'studios/this_studio/.config/opencode/service.json', '.config/opencode/service.json']:
-              ep = urllib.parse.quote(p, safe='/')
-              st, b = call('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-              print('PBLOB', p, st, b[:300].replace('\n', ' '))
+          for p in ['studios', 'studios/ai', 'studios/this_studio', 'studios/' + cs, 'uploads', 'artifacts']:
+              st, b = tree(p)
+              print('TREE', p, st, b[:1200].replace('\n', ' '))
           PY
