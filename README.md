@@ -5,9 +5,11 @@ Keeps the Lightning AI Studio **`ai`** running continuously without crossing the
 ## How the loop works
 
 1. After every Studio boot, `~/.lightning_studio/on_start.sh` starts `~/vps/trigger-after-boot.sh` in the background.
-2. The trigger waits until **3.5 hours after boot**, then sends a GitHub `repository_dispatch` event (`restart-studio`) to this repository.
+2. The trigger waits until **3 hours 50 minutes after boot**, runs a bounded pre-restart quick backup, then sends a GitHub `repository_dispatch` event (`restart-studio`) to this repository.
 3. `.github/workflows/keepalive.yml` runs on a GitHub-hosted runner: it stops Studio `ai`, starts it again, waits until its status is `running`, and exits.
-4. The restart resets the 4-hour free window and starts the 3.5-hour timer again for the next cycle.
+4. The restart resets the 4-hour free window and starts the 3h50m timer again for the next cycle.
+
+There is **no scheduled GitHub cron**. Restarts happen only when the Studio timer sends `restart-studio` (or when you manually run the workflow with `workflow_dispatch`).
 
 No credentials are stored in this public repository.
 
@@ -58,13 +60,13 @@ Re-running the installer updates the trigger script without duplicating the boot
 
 ### 4. Disable the old external restart automation
 
-Pause or delete the old OpenCode automation `restart-lightning-vps` (id `aut_2c81c4daa001JFHrjeuTQs72jv`). It restarts the Studio every 3 hours, so the 3.5-hour trigger would never fire while it is active.
+Pause or delete the old OpenCode automation `restart-lightning-vps` (id `aut_2c81c4daa001JFHrjeuTQs72jv`). It restarts the Studio every 3 hours, so the 3h50m trigger would never fire while it is active.
 
 ### 5. Test one restart
 
 GitHub -> **Actions -> Lightning Studio Keepalive -> Run workflow**. A restart takes roughly 2.5-4 minutes. The run should finish green with the Studio status `running`.
 
-This manual restart resets the 3.5-hour timer in the Studio.
+This manual restart resets the 3h50m timer in the Studio.
 
 ## Checking status
 
@@ -74,10 +76,10 @@ This manual restart resets the 3.5-hour timer in the Studio.
 
 ## Notes and limits
 
-- The trigger delay is `TRIGGER_DELAY_SECONDS` (default `12600` = 3.5 hours). `RESTART_GRACE_SECONDS` (default 1200) re-dispatches if the Studio is still running 20 minutes after a successful dispatch.
+- The trigger delay is `TRIGGER_DELAY_SECONDS` (default `13800` = 3 hours 50 minutes). `RESTART_GRACE_SECONDS` (default 1200) re-dispatches if the Studio is still running 20 minutes after a successful dispatch.
 - If a dispatch fails (bad token/network), it retries every 5 minutes.
-- On the Free plan the Studio auto-sleeps after 10 idle minutes. The in-Studio timer can only fire if the Studio stays awake until the 3.5-hour mark; if it sleeps earlier, no trigger is sent. Keep the Studio active (for example via the existing service) or use an external scheduler as a fallback.
-- The 3.5-hour restart keeps the session under the 4-hour Free window; the Studio remains billed normally if it runs past 4 hours without a restart.
+- On the Free plan the Studio auto-sleeps after 10 idle minutes. The in-Studio timer can only fire if the Studio stays awake until the 3h50m mark; if it sleeps earlier, no trigger is sent. Keep the Studio active (for example via the existing service) or use an external scheduler as a fallback.
+- The 3h50m restart keeps the session under the 4-hour Free window; the Studio remains billed normally if it runs past 4 hours without a restart.
 - If the workflow reports missing credentials, fix the repository secrets. If the trigger log shows HTTP 401/403/404, recreate the fine-grained PAT with **Contents: Read and write** on this repository.
 
 ## Rotating the Studio trigger token
