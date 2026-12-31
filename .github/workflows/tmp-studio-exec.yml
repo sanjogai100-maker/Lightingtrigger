@@ -7,12 +7,12 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect prepare upload response
+      - name: Upload test file without content-type
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error
+          import json, os, urllib.request, urllib.error, urllib.parse, http.client, ssl
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
@@ -20,24 +20,36 @@ jobs:
           proj = '01mb1azegdt5nn0j50gep92fj4'
           path = 'studios/ai/vps/upload_test.txt'
 
-          req = urllib.request.Request(base + f'/v1/projects/{proj}/artifacts/blobs', data=json.dumps({'blobs': [{'path': path}]}).encode(), method='POST', headers={
-              'Authorization': 'Bearer ' + tok, 'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'lightning-cli'})
-          with urllib.request.urlopen(req, timeout=60) as r:
-              b = r.read()
-          print('PREPARE_FULL', b.decode('utf-8', 'replace'))
-          d = json.loads(b)
-          res = d['results'][0]
-          desc = res['urls'][0]
-          content = b'hello-lightning-upload\n'
-          for extra in [{}, {'Content-Type': 'text/plain'}, {'Content-Type': 'application/octet-stream'}]:
-              h = {str(k): str(v) for k, v in (desc.get('headers') or {}).items()}
-              h.update(extra)
-              req = urllib.request.Request(desc['url'], data=content, method='PUT', headers=h)
+          def api(method, p, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              req = urllib.request.Request(base + p, data=data, method=method, headers={
+                  'Authorization': 'Bearer ' + tok, 'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'lightning-cli'})
               try:
-                  with urllib.request.urlopen(req, timeout=30) as r2:
-                      print('PUT_TRY', extra, r2.status, r2.read()[:200])
+                  with urllib.request.urlopen(req, timeout=60) as r:
+                      return r.status, r.read()
               except urllib.error.HTTPError as e:
-                  print('PUT_TRY', extra, e.code, e.read().decode('utf-8', 'replace')[:600].replace('\n', ' '))
-              except Exception as e:
-                  print('PUT_ERR', extra, str(e)[:200])
+                  return e.code, e.read()
+
+          st, b = api('POST', f'/v1/projects/{proj}/artifacts/blobs', {'blobs': [{'path': path}]})
+          print('PREPARE', st)
+          d = json.loads(b); res = d['results'][0]; desc = res['urls'][0]
+          u = urllib.parse.urlsplit(desc['url'])
+          conn = http.client.HTTPSConnection(u.hostname, 443, timeout=60, context=ssl.create_default_context())
+          target = u.path + ('?' + u.query if u.query else '')
+          content = b'hello-lightning-upload\n'
+          conn.putrequest('PUT', target)
+          conn.putheader('Host', u.hostname)
+          conn.putheader('Content-Length', str(len(content)))
+          conn.endheaders()
+          conn.send(content)
+          resp = conn.getresponse()
+          rb = resp.read()
+          print('PUT', resp.status, rb[:300].decode('utf-8', 'replace'))
+          conn.close()
+          if resp.status in (200, 201, 204) and res.get('complete_required'):
+              st, b = api('POST', f'/v1/projects/{proj}/artifacts/blobs/complete', {'blobs': [{'path': path}]})
+              print('COMPLETE', st, b[:300].decode('utf-8', 'replace'))
+          ep = urllib.parse.quote(path, safe='/')
+          st, b = api('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
+          print('READBACK', st, b[:200].decode('utf-8', 'replace'))
           PY
