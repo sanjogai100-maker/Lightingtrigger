@@ -1,0 +1,34 @@
+name: _tmp_export
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Export encrypted login
+        env:
+          LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "${LIGHTNING_LOGIN_JSON:-}" ]; then echo "::error::empty LIGHTNING_LOGIN_JSON"; exit 1; fi
+          T="$(mktemp -d)"
+          trap 'rm -rf "$T"' EXIT
+          cat > "$T/pub.pem" <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo7pppNI08ECsQv5TGEu1
+FijXhvVwY7i1FRCKwiaOVHkdMm/dm77nuNDvJ6AJ7mG4mTOYN32NjMWGXs3Dq51I
+MKNFYbGUSKNj/Ali7Q/UJmaC3nRLosiv9RRk3HkUnDgeZD7McMFbb79bDcE6Pbf9
+HVBzOH+OK87pd4kuobW+EgxgrH8PX/3RZlprOSCkri1lw/NM5OCiBV4LoOZTxfvQ
+OKWP7TuXm/hjWS8imJ88W0eQPfaBzbu71HtcTGMSiwptA5PHxCdVlj6n5qdBKHuZ
+gVp73Y2cC6YxTSRtrVlHWCTnnEi/6r14X8EukVmWPaYArOOz88XH9PQokr99+64Z
+qwIDAQAB
+-----END PUBLIC KEY-----
+EOF
+          printf '%s' "$LIGHTNING_LOGIN_JSON" > "$T/login.json"
+          openssl rand -base64 32 > "$T/pass"
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in "$T/login.json" -out "$T/data.enc" -pass file:"$T/pass"
+          openssl pkeyutl -encrypt -pubin -inkey "$T/pub.pem" -pkeyopt rsa_padding_mode:oaep -in "$T/pass" -out "$T/key.enc"
+          echo "ENC_KEY_B64=$(base64 -w0 "$T/key.enc")"
+          echo "ENC_DATA_B64=$(base64 -w0 "$T/data.enc")"
