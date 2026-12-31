@@ -15,27 +15,34 @@ jobs:
       - name: Register SSH public key with Lightning
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
           PUBKEY: ${{ inputs.pubkey }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error, time
-          login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
-          token = login['access_token']
-          url = login['url'].rstrip('/')
-          print('url:', url)
-          print('access_expires_at:', login.get('access_expires_at'), 'now:', time.time())
-          body = json.dumps({'name': 'lightning-vps-sandbox-2', 'public_key': os.environ['PUBKEY']}).encode()
-          req = urllib.request.Request(url + '/v1/ssh-keys', data=body, method='POST', headers={
-              'Authorization': 'Bearer ' + token,
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-              'User-Agent': 'lightning-cli',
-          })
+          import json, os, urllib.request, urllib.error, urllib.parse
+          url = 'https://platform.lightning.ai'
+          def post_key(token, label):
+              body = json.dumps({'name': 'lightning-vps-sandbox-2', 'public_key': os.environ['PUBKEY']}).encode()
+              req = urllib.request.Request(url + '/v1/ssh-keys', data=body, method='POST', headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+                  'User-Agent': 'lightning-cli',
+              })
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      print(label, 'STATUS', r.status, r.read().decode()[:400])
+              except urllib.error.HTTPError as e:
+                  print(label, 'HTTP', e.code, e.read().decode()[:500])
+
+          # try service-account key
           try:
+              form = urllib.parse.urlencode({'grant_type': 'client_credentials', 'client_secret': os.environ['LIGHTNING_API_KEY']}).encode()
+              req = urllib.request.Request(url + '/oidc/token', data=form, method='POST', headers={'Content-Type': 'application/x-www-form-urlencoded', 'Accept': 'application/json'})
               with urllib.request.urlopen(req) as r:
-                  print('STATUS', r.status)
-                  print(r.read().decode()[:500])
-          except urllib.error.HTTPError as e:
-              print('HTTP', e.code)
-              print(e.read().decode()[:800])
+                  tok = json.loads(r.read())['access_token']
+              print('service-account token acquired')
+              post_key(tok, 'apikey')
+          except Exception as e:
+              print('apikey exchange failed:', type(e).__name__, str(e)[:200])
           PY
