@@ -4,58 +4,51 @@ on:
   workflow_dispatch:
     inputs:
       command:
-        description: Command to run in Studio ai
-        required: true
+        description: unused
+        required: false
         type: string
 
 jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Execute command in Studio via Lightning API
+      - name: Query studio status fields
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
-          CMD: ${{ inputs.command }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error, time, urllib.parse
+          import json, os, urllib.request, urllib.error, urllib.parse
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           token = login['access_token']
           base = login['url'].rstrip('/')
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
-          hdr = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json', 'Accept': 'application/json', 'User-Agent': 'lightning-cli'}
-          def call(method, path, body=None):
-              req = urllib.request.Request(base + path, data=(json.dumps(body).encode() if body is not None else None), method=method, headers=hdr)
+          hdr = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'User-Agent': 'lightning-cli'}
+          def get(path):
+              req = urllib.request.Request(base + path, headers=hdr)
               try:
                   with urllib.request.urlopen(req) as r:
                       return r.status, r.read().decode()
               except urllib.error.HTTPError as e:
                   return e.code, e.read().decode()
-          path = f'/v1/projects/{proj}/cloudspaces/{cs}/execute'
-          status, text = call('POST', path, {'command': os.environ['CMD'], 'detached': True})
-          print('EXEC STATUS', status)
-          print(text[:1000])
-          if status == 200:
-              try:
-                  d = json.loads(text)
-                  sess = d.get('sessionName') or d.get('session_name')
-                  print('session', sess)
-                  for i in range(30):
-                      st, out = call('GET', f'/v1/projects/{proj}/cloudspaces/{cs}/execute/{urllib.parse.quote(str(sess))}/stream')
-                      if st == 200:
-                          print('STREAM', st, out[:2000])
-                          try:
-                              j = json.loads(out)
-                              ec = j.get('exitCode', j.get('exit_code'))
-                              if ec is not None and str(ec) not in ('-1', ''):
-                                  break
-                          except Exception:
-                              pass
-                      else:
-                          print('STREAM HTTP', st, out[:500])
-                          break
-                      time.sleep(1)
-              except Exception as e:
-                  print('parse err', e)
+          for label, path in [
+              ('codestatus', f'/v1/projects/{proj}/cloudspaces/{cs}/codestatus'),
+              ('cloudspace', f'/v1/projects/{proj}/cloudspaces/{cs}'),
+          ]:
+              st, text = get(path)
+              print('===', label, st)
+              if st != 200:
+                  print(text[:500]); continue
+              d = json.loads(text)
+              print('keys:', sorted(d.keys()))
+              for k, v in d.items():
+                  if isinstance(v, str) and v.startswith('http'):
+                      u = urllib.parse.urlsplit(v)
+                      print(' URLFIELD', k, u.scheme, u.hostname, u.port, 'path', u.path, 'qlen', len(u.query))
+                  elif isinstance(v, (str, int, float, bool)) or v is None:
+                      print(' FIELD', k, repr(v)[:120])
+                  elif isinstance(v, dict):
+                      print(' DICT', k, sorted(v.keys()))
+                  elif isinstance(v, list):
+                      print(' LIST', k, len(v))
           PY
