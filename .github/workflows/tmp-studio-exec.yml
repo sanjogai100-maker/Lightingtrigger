@@ -47,7 +47,7 @@ jobs:
           tok = login['access_token']
           body = {
               'name': 'ocstudio-tmp',
-              'ports': [4096],
+              'ports': ['4096'],
               'auth': {'enabled': False},
               'cloudspace': {'cloudspaceId': cs, 'port': 4096, 'type': 'ENDPOINT_UNSPECIFIED', 'autoStart': False},
               'visibility': {'level': 'ENDPOINT_VISIBILITY_LEVEL_OWNER'},
