@@ -7,32 +7,21 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Query studio inUse fields
+      - name: List teamspace drive
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+          LIGHTNING_TEAMSPACE: default-project
         run: |
-          python3 - <<'PY'
-          import json, os, urllib.request, urllib.error, urllib.parse
-          login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
-          token = login['access_token']
-          base = login['url'].rstrip('/')
-          proj = '01mb1azegdt5nn0j50gep92fj4'
-          cs = '01mb3zcwg1hvjgqs3224paeh8r'
-          hdr = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'User-Agent': 'lightning-cli'}
-          path = f'/v1/projects/{proj}/cloudspaces/{cs}/codestatus'
-          req = urllib.request.Request(base + path, headers=hdr)
-          with urllib.request.urlopen(req) as r:
-              d = json.loads(r.read())
-          iu = d.get('inUse') or {}
-          for k in sorted(iu.keys()):
-              v = iu[k]
-              if isinstance(v, str) and v.startswith('http'):
-                  u = urllib.parse.urlsplit(v)
-                  print('URL', k, u.scheme, u.hostname, u.port, 'path', u.path, 'qlen', len(u.query), 'fraglen', len(u.fragment))
-              elif isinstance(v, (str, int, float, bool)) or v is None:
-                  print('VAL', k, str(v)[:100])
-              elif isinstance(v, dict):
-                  print('DICT', k, sorted(v.keys()))
-              elif isinstance(v, list):
-                  print('LIST', k, len(v))
-          PY
+          set -euo pipefail
+          curl -LsSf https://lightning.ai/cli/install.sh | env LIGHTNING_CLI_NO_MODIFY_PATH=1 sh >/dev/null 2>&1
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$HOME/.lightning"
+          printf '%s' "$LIGHTNING_LOGIN_JSON" > "$HOME/.lightning/login.json"
+          chmod 600 "$HOME/.lightning/login.json"
+          lightning auth status 2>&1 | sed -n '1,8p'
+          echo "=== ls root ==="
+          lightning ls 'lit:///' 2>&1 | head -40 || true
+          echo "=== ls studios ==="
+          lightning ls 'lit:///studios' 2>&1 | head -40 || true
+          echo "=== ls this_studio ==="
+          lightning ls 'lit:///studios/this_studio' 2>&1 | head -40 || true
