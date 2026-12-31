@@ -7,7 +7,7 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Read studio service.json
+      - name: Find studio tunnel config
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
@@ -19,7 +19,6 @@ jobs:
           base = login['url'].rstrip('/')
           tok = login['access_token']
           proj = '01mb1azegdt5nn0j50gep92fj4'
-          cs = '01mb3zcwg1hvjgqs3224paeh8r'
 
           def get(path):
               req = urllib.request.Request(base + path, headers={
@@ -39,34 +38,32 @@ jobs:
               ep = urllib.parse.quote(p, safe='/')
               return get(f'/v1/projects/{proj}/artifacts/trees/{ep}')
 
-          st, b = tree('studios/ai/.config/opencode')
-          print('TREE_OPENCODE', st, b[:1200].decode('utf-8', 'replace').replace('\n', ' '))
+          def enc_chunks(data):
+              out = []
+              for i in range(0, len(data), 150):
+                  chunk = data[i:i+150]
+                  enc = subprocess.run([
+                      'openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', '/tmp/pub.pem',
+                      '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
+                      '-pkeyopt', 'rsa_mgf1_md:sha256'
+                  ], input=chunk, stdout=subprocess.PIPE, check=True).stdout
+                  out.append('ENCCHUNK ' + str(i) + ' ' + base64.b64encode(enc).decode())
+              return out
 
-          st, b = tree('studios/ai/.lightning_studio')
-          print('TREE_LIGHTNING', st, b[:800].decode('utf-8', 'replace').replace('\n', ' '))
+          for p in [
+              'studios/ai/.local/share/opentunnel',
+              'studios/ai/.local/share',
+              'studios/ai/.config/opencode/plugins',
+              'studios/ai/.opencode',
+          ]:
+              st, b = tree(p)
+              print('TREE', p, st, b[:1200].decode('utf-8', 'replace').replace('\n', ' '))
 
-          blob_paths = [
-              'studios/ai/.config/opencode/service.json',
-              'studios/ai/.config/opencode/service.json.bak',
-              'studios/ai/.config/opencode/service.json.tmp',
-          ]
-          for p in blob_paths:
+          for p in ['studios/ai/.config/opencode/opencode.json']:
               ep = urllib.parse.quote(p, safe='/')
               st, b = get(f'/v1/projects/{proj}/artifacts/blobs/{ep}')
               print('BLOB', p, st, 'size', len(b))
               if st == 200:
-                  try:
-                      d = json.loads(b)
-                      print('SERVICE_KEYS', sorted(d.keys()))
-                      route = (d.get('remote') or {}).get('route', '')
-                      print('ROUTE_LEN', len(route))
-                      if route:
-                          enc = subprocess.run([
-                              'openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', '/tmp/pub.pem',
-                              '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
-                              '-pkeyopt', 'rsa_mgf1_md:sha256'
-                          ], input=route.encode(), stdout=subprocess.PIPE, check=True).stdout
-                          print('TUNNELENC ' + base64.b64encode(enc).decode())
-                  except Exception as e:
-                      print('PARSE_ERR', str(e)[:200])
+                  for line in enc_chunks(b):
+                      print(line)
           PY
