@@ -1,12 +1,14 @@
 name: Lightning Studio Keepalive
 
 on:
+  schedule:
+    - cron: '0 */3 * * *'
   repository_dispatch:
     types: [restart-studio]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: lightning-studio-keepalive
@@ -20,34 +22,27 @@ jobs:
     env:
       LIGHTNING_TEAMSPACE: default-project
       STUDIO_NAME: ai
+      LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Install Lightning CLI
         run: |
           set -euo pipefail
           curl -LsSf https://lightning.ai/cli/install.sh | env LIGHTNING_CLI_NO_MODIFY_PATH=1 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Configure Lightning credentials
-        env:
-          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
-          LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+      - name: Check credentials
         run: |
           set -euo pipefail
-          if [ -n "${LIGHTNING_API_KEY:-}" ]; then
-            echo "Using repository secret LIGHTNING_API_KEY."
-          elif [ -n "${LIGHTNING_LOGIN_JSON:-}" ]; then
-            echo "Using repository secret LIGHTNING_LOGIN_JSON."
-            mkdir -p "$HOME/.lightning"
-            printf '%s' "$LIGHTNING_LOGIN_JSON" > "$HOME/.lightning/login.json"
-            chmod 600 "$HOME/.lightning/login.json"
-          else
-            echo "::error::Missing repository secret: set LIGHTNING_API_KEY (preferred) or LIGHTNING_LOGIN_JSON."
+          if [ -z "${LIGHTNING_API_KEY:-}" ]; then
+            echo "::error::Missing repository secret LIGHTNING_API_KEY."
             exit 1
           fi
+          echo "Using repository secret LIGHTNING_API_KEY."
 
       - name: Restart Studio and wait until running
-        env:
-          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
@@ -76,7 +71,7 @@ jobs:
 
           status="$(get_status)"
           if [ -z "$status" ]; then
-            echo "::error::Could not read Studio status. Check the Lightning credentials and teamspace."
+            echo "::error::Could not read Studio status. Check LIGHTNING_API_KEY and teamspace."
             exit 1
           fi
           echo "Initial Studio status: $status"
@@ -111,24 +106,26 @@ jobs:
           echo "Starting Studio..."
           lightning studio start "$STUDIO_NAME"
           echo "Start command returned; verifying Studio is running..."
-          wait_for_status running 60 5
+          wait_for_status running 90 5
 
           echo "Final Studio status:"
           lightning studio status "$STUDIO_NAME"
 
-      - name: Persist refreshed Lightning login
-        if: always()
-        env:
-          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+      - name: Keep public-repo schedule active
+        # GitHub disables scheduled workflows in public repos after 60 days
+        # without repository activity. Touch a marker file once a month so the
+        # schedule stays enabled without manual intervention.
         run: |
           set -euo pipefail
-          if [ ! -s "$HOME/.lightning/login.json" ]; then
+          MONTH="$(date -u +%Y-%m)"
+          MARKER=".github/keepalive-activity"
+          if [ -f "$MARKER" ] && [ "$(cat "$MARKER")" = "$MONTH" ]; then
+            echo "Activity marker already updated for $MONTH."
             exit 0
           fi
-          if [ -z "${GH_SECRETS_TOKEN:-}" ]; then
-            echo "::error::Lightning login was used, but GH_SECRETS_TOKEN is missing. Add a fine-grained PAT with Secrets: Read and write so the rotated refresh token can be saved."
-            exit 1
-          fi
-          export GH_TOKEN="$GH_SECRETS_TOKEN"
-          gh secret set LIGHTNING_LOGIN_JSON --repo "$GITHUB_REPOSITORY" < "$HOME/.lightning/login.json"
-          echo "Persisted refreshed Lightning login to LIGHTNING_LOGIN_JSON."
+          printf '%s\n' "$MONTH" > "$MARKER"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$MARKER"
+          git commit -m "Keep scheduled workflow active ($MONTH)"
+          git push
