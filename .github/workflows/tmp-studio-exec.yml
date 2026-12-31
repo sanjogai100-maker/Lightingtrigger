@@ -7,56 +7,37 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Test studio artifacts upload
+      - name: Inspect prepare upload response
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error, urllib.parse
+          import json, os, urllib.request, urllib.error
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
           tok = login['access_token']
           proj = '01mb1azegdt5nn0j50gep92fj4'
+          path = 'studios/ai/vps/upload_test.txt'
 
-          def call(method, path, body=None, raw=False, headers=None):
-              data = body if isinstance(body, (bytes, bytearray)) else (json.dumps(body).encode() if body is not None else None)
-              h = {
-                  'Authorization': 'Bearer ' + tok,
-                  'Accept': 'application/json, */*',
-                  'User-Agent': 'lightning-cli',
-              }
-              if not raw:
-                  h['Content-Type'] = 'application/json'
-              if headers:
-                  h.update(headers)
-              req = urllib.request.Request(base + path if not raw else path, data=data, method=method, headers=h)
+          req = urllib.request.Request(base + f'/v1/projects/{proj}/artifacts/blobs', data=json.dumps({'blobs': [{'path': path}]}).encode(), method='POST', headers={
+              'Authorization': 'Bearer ' + tok, 'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'lightning-cli'})
+          with urllib.request.urlopen(req, timeout=60) as r:
+              b = r.read()
+          print('PREPARE_FULL', b.decode('utf-8', 'replace'))
+          d = json.loads(b)
+          res = d['results'][0]
+          desc = res['urls'][0]
+          content = b'hello-lightning-upload\n'
+          for extra in [{}, {'Content-Type': 'text/plain'}, {'Content-Type': 'application/octet-stream'}]:
+              h = {str(k): str(v) for k, v in (desc.get('headers') or {}).items()}
+              h.update(extra)
+              req = urllib.request.Request(desc['url'], data=content, method='PUT', headers=h)
               try:
-                  with urllib.request.urlopen(req, timeout=60) as r:
-                      return r.status, r.read()
+                  with urllib.request.urlopen(req, timeout=30) as r2:
+                      print('PUT_TRY', extra, r2.status, r2.read()[:200])
               except urllib.error.HTTPError as e:
-                  return e.code, e.read()
+                  print('PUT_TRY', extra, e.code, e.read().decode('utf-8', 'replace')[:600].replace('\n', ' '))
               except Exception as e:
-                  return -1, str(e).encode()
-
-          def upload(remote_path, content):
-              st, b = call('POST', f'/v1/projects/{proj}/artifacts/blobs', {'blobs': [{'path': remote_path}]})
-              print('PREPARE', remote_path, st, b[:800].decode('utf-8', 'replace'))
-              if st != 200:
-                  return
-              d = json.loads(b)
-              res = d['results'][0]
-              urls = res.get('urls') or []
-              desc = urls[0]
-              ph = {str(k): str(v) for k, v in (desc.get('headers') or {}).items()}
-              st, b = call('PUT', desc['url'], content, raw=True, headers=ph)
-              print('PUT', st, b[:300].decode('utf-8', 'replace'))
-              if res.get('complete_required'):
-                  st, b = call('POST', f'/v1/projects/{proj}/artifacts/blobs/complete', {'blobs': [{'path': remote_path}]})
-                  print('COMPLETE', st, b[:300].decode('utf-8', 'replace'))
-
-          upload('studios/ai/vps/upload_test.txt', b'hello-lightning-upload\n')
-          ep = urllib.parse.quote('studios/ai/vps/upload_test.txt', safe='/')
-          st, b = call('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-          print('READBACK', st, b[:200].decode('utf-8', 'replace'))
+                  print('PUT_ERR', extra, str(e)[:200])
           PY
