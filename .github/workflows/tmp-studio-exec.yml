@@ -7,18 +7,18 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Upload test file raw http
+      - name: Upload fixed studio boot script
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+          STUDIO_OC_PASSWORD: ${{ secrets.STUDIO_OC_PASSWORD }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error, urllib.parse, http.client, ssl
+          import json, os, base64, urllib.request, urllib.error, urllib.parse, http.client, ssl
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
           tok = login['access_token']
           proj = '01mb1azegdt5nn0j50gep92fj4'
-          path = 'studios/ai/vps/upload_test.txt'
 
           def api(method, p, body=None):
               data = json.dumps(body).encode() if body is not None else None
@@ -30,31 +30,46 @@ jobs:
               except urllib.error.HTTPError as e:
                   return e.code, e.read()
 
-          st, b = api('POST', f'/v1/projects/{proj}/artifacts/blobs', {'blobs': [{'path': path}]})
-          print('PREPARE', st)
-          d = json.loads(b); res = d['results'][0]; desc = res['urls'][0]
-          u = urllib.parse.urlsplit(desc['url'])
-          target = u.path + ('?' + u.query if u.query else '')
-          content = b'hello-lightning-upload\n'
-          for label, extra_headers in [('plain', {}), ('empty_ct', {'Content-Type': ''})]:
+          def upload(remote_path, content):
+              st, b = api('POST', f'/v1/projects/{proj}/artifacts/blobs', {'blobs': [{'path': remote_path}]})
+              print('PREPARE', remote_path, st)
+              if st != 200:
+                  print('PREPARE_ERR', b[:500].decode('utf-8', 'replace')); return False
+              d = json.loads(b); res = d['results'][0]; desc = res['urls'][0]
+              u = urllib.parse.urlsplit(desc['url'])
+              target = u.path + ('?' + u.query if u.query else '')
               conn = http.client.HTTPSConnection(u.hostname, 443, timeout=60, context=ssl.create_default_context())
               conn.putrequest('PUT', target, skip_host=True, skip_accept_encoding=True)
               conn.putheader('Host', u.hostname)
               conn.putheader('Content-Length', str(len(content)))
-              for k, v in extra_headers.items():
-                  conn.putheader(k, v)
-              conn.endheaders()
-              conn.send(content)
+              conn.endheaders(); conn.send(content)
               resp = conn.getresponse(); rb = resp.read(); conn.close()
-              print('PUT', label, resp.status, rb[:400].decode('utf-8', 'replace').replace('\n', ' '))
-              if resp.status in (200, 201, 204):
-                  break
-          if st == 200:
-              pass
-          if 'resp' in dir() and resp.status in (200, 201, 204) and res.get('complete_required'):
-              stc, bc = api('POST', f'/v1/projects/{proj}/artifacts/blobs/complete', {'blobs': [{'path': path}]})
-              print('COMPLETE', stc, bc[:300].decode('utf-8', 'replace'))
-          ep = urllib.parse.quote(path, safe='/')
-          st, b = api('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-          print('READBACK', st, b[:200].decode('utf-8', 'replace'))
+              print('PUT', remote_path, resp.status)
+              if resp.status not in (200, 201, 204):
+                  print('PUT_ERR', rb[:300].decode('utf-8', 'replace').replace('\n', ' ')); return False
+              if res.get('complete_required'):
+                  stc, bc = api('POST', f'/v1/projects/{proj}/artifacts/blobs/complete', {'blobs': [{'path': remote_path}]})
+                  print('COMPLETE', remote_path, stc)
+                  if stc not in (200, 204):
+                      print('COMPLETE_ERR', bc[:300].decode('utf-8', 'replace')); return False
+              return True
+
+          pw = os.environ.get('STUDIO_OC_PASSWORD', '')
+          if not pw:
+              raise SystemExit('missing STUDIO_OC_PASSWORD')
+          run_service = base64.b64decode(IyEvYmluL2Jhc2gKIyBPcGVuQ29kZSBzZXJ2aWNlIGxvb3AgZm9yIExpZ2h0bmluZyBTdHVkaW8uCiMgU3RhcnRzIHRoZSBPcGVuQ29kZSBiYWNrZ3JvdW5kIHNlcnZpY2UgZGlyZWN0bHkgYW5kIGNyZWF0ZXMgdGhlIE9wZW5UdW5uZWwKIyByZW1vdGUgb24gZmlyc3QgYm9vdCwgcHJlc2VydmluZyB0aGUgdHVubmVsIGlkZW50aXR5IGFjcm9zcyByZXN0YXJ0cy4Kc2V0IC11CgpleHBvcnQgUEFUSD0iJEhPTUUvLmxvY2FsL2JpbjokSE9NRS8ub3BlbmNvZGUvYmluOiRQQVRIIgpPQ19CSU49IiRIT01FLy5vcGVuY29kZS9iaW4vb3BlbmNvZGUiCk9DX0xPRz0iJEhPTUUvdnBzL29wZW5jb2RlLXNlcnZpY2UubG9nIgpQQUlSX0xPRz0iJEhPTUUvdnBzL3BhaXIubG9nIgoKdW5zZXQgSFRUUFNfUFJPWFkgSFRUUF9QUk9YWSBBTExfUFJPWFkgaHR0cHNfcHJveHkgaHR0cF9wcm94eSBhbGxfcHJveHkKCmxvZygpIHsgcHJpbnRmICclcyBbc2VydmljZV0gJXNcbicgIiQoZGF0ZSAtdSArJUZUJVRaKSIgIiQqIjsgfQoKcmVzdG9yZV90dW5uZWwoKSB7CiAgaWYgWyAtZCAiJEhPTUUvdnBzL29wZW50dW5uZWwtYmFja3VwIiBdOyB0aGVuCiAgICBta2RpciAtcCAiJEhPTUUvLmxvY2FsL3NoYXJlL29wZW50dW5uZWwiCiAgICBjcCAtYSAiJEhPTUUvdnBzL29wZW50dW5uZWwtYmFja3VwLy4iICIkSE9NRS8ubG9jYWwvc2hhcmUvb3BlbnR1bm5lbC8iIDI+L2Rldi9udWxsIHx8IHRydWUKICBmaQp9CgpiYWNrdXBfdHVubmVsKCkgewogIGlmIFsgLWQgIiRIT01FLy5sb2NhbC9zaGFyZS9vcGVudHVubmVsIiBdOyB0aGVuCiAgICBta2RpciAtcCAiJEhPTUUvdnBzL29wZW50dW5uZWwtYmFja3VwIgogICAgY3AgLWEgIiRIT01FLy5sb2NhbC9zaGFyZS9vcGVudHVubmVsLy4iICIkSE9NRS92cHMvb3BlbnR1bm5lbC1iYWNrdXAvIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgICBjaG1vZCAtUiBnby1yd3ggIiRIT01FL3Zwcy9vcGVudHVubmVsLWJhY2t1cCIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGZpCn0KCnNlcnZpY2VfdXAoKSB7CiAgY2FzZSAiJCgiJE9DX0JJTiIgc2VydmljZSBzdGF0dXMgMj4vZGV2L251bGwgfCBoZWFkIC1uIDEgfHwgdHJ1ZSkiIGluCiAgICBodHRwOi8vKnxodHRwczovLyopIHJldHVybiAwIDs7CiAgICAqKSByZXR1cm4gMSA7OwogIGVzYWMKfQoKaGFzX3JlbW90ZSgpIHsKICBweXRob24zIC1jICdpbXBvcnQganNvbixzeXM7IGQ9anNvbi5sb2FkKG9wZW4oc3lzLmFyZ3ZbMV0pKTsgc3lzLmV4aXQoMCBpZiAoZC5nZXQoInJlbW90ZSIpIG9yIHt9KS5nZXQoInJvdXRlIikgZWxzZSAxKScgIiRIT01FLy5jb25maWcvb3BlbmNvZGUvc2VydmljZS5qc29uIiAyPi9kZXYvbnVsbAp9CgplbnN1cmVfc2VydmljZSgpIHsKICBpZiBzZXJ2aWNlX3VwOyB0aGVuCiAgICByZXR1cm4gMAogIGZpCiAgbG9nICJPcGVuQ29kZSBzZXJ2aWNlIG5vdCBydW5uaW5nOyBzdGFydGluZyIKICBpZiAiJE9DX0JJTiIgc2VydmljZSBzdGFydCA+PiIkT0NfTE9HIiAyPiYxOyB0aGVuCiAgICBsb2cgIk9wZW5Db2RlIHNlcnZpY2Ugc3RhcnQgY29tbWFuZCBjb21wbGV0ZWQiCiAgZWxzZQogICAgbG9nICJPcGVuQ29kZSBzZXJ2aWNlIHN0YXJ0IGZhaWxlZCAoc2VlICRPQ19MT0cpIgogIGZpCiAgZm9yIF8gaW4gJChzZXEgMSAzMCk7IGRvCiAgICBzZXJ2aWNlX3VwICYmIHJldHVybiAwCiAgICBzbGVlcCAxCiAgZG9uZQogIHJldHVybiAxCn0KCmVuc3VyZV9yZW1vdGUoKSB7CiAgaWYgaGFzX3JlbW90ZTsgdGhlbgogICAgcmV0dXJuIDAKICBmaQogIGxvZyAiT3BlblR1bm5lbCByZW1vdGUgbWlzc2luZzsgcnVubmluZyBwYWlyIC0tcmVtb3RlIC0teWVzIgogIGlmICIkT0NfQklOIiBwYWlyIC0tcmVtb3RlIC0teWVzID4+IiRQQUlSX0xPRyIgMj4mMTsgdGhlbgogICAgbG9nICJPcGVuVHVubmVsIHBhaXIgY29tcGxldGVkIgogIGVsc2UKICAgIGxvZyAiT3BlblR1bm5lbCBwYWlyIGZhaWxlZCAoc2VlICRQQUlSX0xPRykiCiAgZmkKICBiYWNrdXBfdHVubmVsCn0KCnJlc3RvcmVfdHVubmVsCm1rZGlyIC1wICIkSE9NRS92cHMiCiIkT0NfQklOIiBzZXJ2aWNlIHNldCBwYXNzd29yZCAiX19PQ19QQVNTV09SRF9fIiA+PiIkT0NfTE9HIiAyPiYxIHx8IHRydWUKIiRPQ19CSU4iIHNlcnZpY2Ugc2V0IGhvc3RuYW1lIDEyNy4wLjAuMSA+PiIkT0NfTE9HIiAyPiYxIHx8IHRydWUKCndoaWxlIHRydWU7IGRvCiAgaWYgZW5zdXJlX3NlcnZpY2U7IHRoZW4KICAgIGVuc3VyZV9yZW1vdGUKICBmaQogIHNsZWVwIDMwCmRvbmUK).decode().replace('__OC_PASSWORD__', pw).encode()
+          opencode_json = base64.b64decode(ewogICIkc2NoZW1hIjogImh0dHBzOi8vb3BlbmNvZGUuYWkvY29uZmlnLmpzb24iLAogICJtb2RlbCI6ICJvcGVuY29kZS9kZWVwc2Vlay12NC4xLWZsYXNoLWZyZWUiLAogICJhZ2VudHMiOiB7CiAgICAiYnVpbGQiOiB7CiAgICAgICJtb2RlbCI6ICJvcGVuY29kZS9kZWVwc2Vlay12NC4xLWZsYXNoLWZyZWUjbWF4IgogICAgfSwKICAgICJwbGFuIjogewogICAgICAibW9kZWwiOiAib3BlbmNvZGUvZGVlcHNlZWstdjQuMS1mbGFzaC1mcmVlI21heCIKICAgIH0KICB9Cn0K)
+
+          ok1 = upload('studios/ai/vps/run-service.sh', run_service)
+          ok2 = upload('studios/ai/.config/opencode/opencode.json', opencode_json)
+          print('UPLOADED', ok1, ok2)
+
+          for p, needles in [
+              ('studios/ai/vps/run-service.sh', ['pair --remote --yes', 'service set password']),
+              ('studios/ai/.config/opencode/opencode.json', ['deepseek-v4.1-flash-free']),
+          ]:
+              ep = urllib.parse.quote(p, safe='/')
+              st, b = api('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
+              txt = b.decode('utf-8', 'replace')
+              print('VERIFY', p, st, len(b), all(n in txt for n in needles), 'plugins' in txt)
           PY
