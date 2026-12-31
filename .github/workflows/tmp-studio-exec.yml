@@ -2,17 +2,12 @@ name: tmp-studio-exec
 
 on:
   workflow_dispatch:
-    inputs:
-      command:
-        description: unused
-        required: false
-        type: string
 
 jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Query studio status fields
+      - name: Query studio inUse fields
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
@@ -24,31 +19,20 @@ jobs:
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
           hdr = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'User-Agent': 'lightning-cli'}
-          def get(path):
-              req = urllib.request.Request(base + path, headers=hdr)
-              try:
-                  with urllib.request.urlopen(req) as r:
-                      return r.status, r.read().decode()
-              except urllib.error.HTTPError as e:
-                  return e.code, e.read().decode()
-          for label, path in [
-              ('codestatus', f'/v1/projects/{proj}/cloudspaces/{cs}/codestatus'),
-              ('cloudspace', f'/v1/projects/{proj}/cloudspaces/{cs}'),
-          ]:
-              st, text = get(path)
-              print('===', label, st)
-              if st != 200:
-                  print(text[:500]); continue
-              d = json.loads(text)
-              print('keys:', sorted(d.keys()))
-              for k, v in d.items():
-                  if isinstance(v, str) and v.startswith('http'):
-                      u = urllib.parse.urlsplit(v)
-                      print(' URLFIELD', k, u.scheme, u.hostname, u.port, 'path', u.path, 'qlen', len(u.query))
-                  elif isinstance(v, (str, int, float, bool)) or v is None:
-                      print(' FIELD', k, repr(v)[:120])
-                  elif isinstance(v, dict):
-                      print(' DICT', k, sorted(v.keys()))
-                  elif isinstance(v, list):
-                      print(' LIST', k, len(v))
+          path = f'/v1/projects/{proj}/cloudspaces/{cs}/codestatus'
+          req = urllib.request.Request(base + path, headers=hdr)
+          with urllib.request.urlopen(req) as r:
+              d = json.loads(r.read())
+          iu = d.get('inUse') or {}
+          for k in sorted(iu.keys()):
+              v = iu[k]
+              if isinstance(v, str) and v.startswith('http'):
+                  u = urllib.parse.urlsplit(v)
+                  print('URL', k, u.scheme, u.hostname, u.port, 'path', u.path, 'qlen', len(u.query), 'fraglen', len(u.fragment))
+              elif isinstance(v, (str, int, float, bool)) or v is None:
+                  print('VAL', k, str(v)[:100])
+              elif isinstance(v, dict):
+                  print('DICT', k, sorted(v.keys()))
+              elif isinstance(v, list):
+                  print('LIST', k, len(v))
           PY
