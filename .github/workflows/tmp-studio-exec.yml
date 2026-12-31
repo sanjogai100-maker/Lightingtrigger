@@ -7,69 +7,62 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Upload fixed studio boot script
+      - name: Read studio tunnel state
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
-          STUDIO_OC_PASSWORD: ${{ secrets.STUDIO_OC_PASSWORD }}
         run: |
+          echo LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUEzVWJTVFJrOFp4bisxSyt3RENseAoySk8xU2dWVGtUYjNtdURQVUwxVXhJOGthT1VUTnRRWjBlY3J5bkd3aklLTWd3dHVhNmJHcStMaVVUTnVTTWUrClROajRqeEJRWVplRDMwQTNEQzJaYXRzT3BLZ1Y3VzVYYU5CQWM2a1FOaEZha0FhRlh5RTFvRWMvbCtudzZZazcKdFptS0g1bjF0V0tqYjNrNUpuc3hiWHg4VWhKZzZRUVg1RVlqSDlVMXY1YXluM2Z1YnE3TG9MRFNiNDMwcXRaNAowRXZpR0l6QkhHVEduNWZ6b0kwdGhNOVNRd0t0WmI0cHFDLzBhSmNEVTVGZXBqcjlwdnVDc3ZXbXJRQmpPa0krClplRko5OExQZ0xDVDBhSlBmaHQxZ0V0NHNtOS9oVlpvWHE3UHd6MEhVTU5iRkhicXJqdXNDSWp2d04ya0VQbSsKbndJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg== | base64 -d > /tmp/pub.pem
           python3 - <<'PY'
-          import json, os, base64, urllib.request, urllib.error, urllib.parse, http.client, ssl
+          import json, os, subprocess, base64, urllib.request, urllib.error, urllib.parse
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
           tok = login['access_token']
           proj = '01mb1azegdt5nn0j50gep92fj4'
 
-          def api(method, p, body=None):
-              data = json.dumps(body).encode() if body is not None else None
-              req = urllib.request.Request(base + p, data=data, method=method, headers={
-                  'Authorization': 'Bearer ' + tok, 'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'lightning-cli'})
+          def get(path):
+              req = urllib.request.Request(base + path, headers={
+                  'Authorization': 'Bearer ' + tok,
+                  'Accept': '*/*',
+                  'User-Agent': 'lightning-cli',
+              })
               try:
-                  with urllib.request.urlopen(req, timeout=60) as r:
+                  with urllib.request.urlopen(req, timeout=30) as r:
                       return r.status, r.read()
               except urllib.error.HTTPError as e:
                   return e.code, e.read()
+              except Exception as e:
+                  return -1, str(e).encode()
 
-          def upload(remote_path, content):
-              st, b = api('POST', f'/v1/projects/{proj}/artifacts/blobs', {'blobs': [{'path': remote_path}]})
-              print('PREPARE', remote_path, st)
-              if st != 200:
-                  print('PREPARE_ERR', b[:500].decode('utf-8', 'replace')); return False
-              d = json.loads(b); res = d['results'][0]; desc = res['urls'][0]
-              u = urllib.parse.urlsplit(desc['url'])
-              target = u.path + ('?' + u.query if u.query else '')
-              conn = http.client.HTTPSConnection(u.hostname, 443, timeout=60, context=ssl.create_default_context())
-              conn.putrequest('PUT', target, skip_host=True, skip_accept_encoding=True)
-              conn.putheader('Host', u.hostname)
-              conn.putheader('Content-Length', str(len(content)))
-              conn.endheaders(); conn.send(content)
-              resp = conn.getresponse(); rb = resp.read(); conn.close()
-              print('PUT', remote_path, resp.status)
-              if resp.status not in (200, 201, 204):
-                  print('PUT_ERR', rb[:300].decode('utf-8', 'replace').replace('\n', ' ')); return False
-              if res.get('complete_required'):
-                  stc, bc = api('POST', f'/v1/projects/{proj}/artifacts/blobs/complete', {'blobs': [{'path': remote_path}]})
-                  print('COMPLETE', remote_path, stc)
-                  if stc not in (200, 204):
-                      print('COMPLETE_ERR', bc[:300].decode('utf-8', 'replace')); return False
-              return True
+          def enc_chunks(tag, data):
+              for i in range(0, len(data), 150):
+                  chunk = data[i:i+150]
+                  enc = subprocess.run([
+                      'openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', '/tmp/pub.pem',
+                      '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
+                      '-pkeyopt', 'rsa_mgf1_md:sha256'
+                  ], input=chunk, stdout=subprocess.PIPE, check=True).stdout
+                  print('ENCCHUNK', tag, i, base64.b64encode(enc).decode())
 
-          pw = os.environ.get('STUDIO_OC_PASSWORD', '')
-          if not pw:
-              raise SystemExit('missing STUDIO_OC_PASSWORD')
-          run_service = base64.b64decode('IyEvYmluL2Jhc2gKIyBPcGVuQ29kZSBzZXJ2aWNlIGxvb3AgZm9yIExpZ2h0bmluZyBTdHVkaW8uCiMgU3RhcnRzIHRoZSBPcGVuQ29kZSBiYWNrZ3JvdW5kIHNlcnZpY2UgZGlyZWN0bHkgYW5kIGNyZWF0ZXMgdGhlIE9wZW5UdW5uZWwKIyByZW1vdGUgb24gZmlyc3QgYm9vdCwgcHJlc2VydmluZyB0aGUgdHVubmVsIGlkZW50aXR5IGFjcm9zcyByZXN0YXJ0cy4Kc2V0IC11CgpleHBvcnQgUEFUSD0iJEhPTUUvLmxvY2FsL2JpbjokSE9NRS8ub3BlbmNvZGUvYmluOiRQQVRIIgpPQ19CSU49IiRIT01FLy5vcGVuY29kZS9iaW4vb3BlbmNvZGUiCk9DX0xPRz0iJEhPTUUvdnBzL29wZW5jb2RlLXNlcnZpY2UubG9nIgpQQUlSX0xPRz0iJEhPTUUvdnBzL3BhaXIubG9nIgoKdW5zZXQgSFRUUFNfUFJPWFkgSFRUUF9QUk9YWSBBTExfUFJPWFkgaHR0cHNfcHJveHkgaHR0cF9wcm94eSBhbGxfcHJveHkKCmxvZygpIHsgcHJpbnRmICclcyBbc2VydmljZV0gJXNcbicgIiQoZGF0ZSAtdSArJUZUJVRaKSIgIiQqIjsgfQoKcmVzdG9yZV90dW5uZWwoKSB7CiAgaWYgWyAtZCAiJEhPTUUvdnBzL29wZW50dW5uZWwtYmFja3VwIiBdOyB0aGVuCiAgICBta2RpciAtcCAiJEhPTUUvLmxvY2FsL3NoYXJlL29wZW50dW5uZWwiCiAgICBjcCAtYSAiJEhPTUUvdnBzL29wZW50dW5uZWwtYmFja3VwLy4iICIkSE9NRS8ubG9jYWwvc2hhcmUvb3BlbnR1bm5lbC8iIDI+L2Rldi9udWxsIHx8IHRydWUKICBmaQp9CgpiYWNrdXBfdHVubmVsKCkgewogIGlmIFsgLWQgIiRIT01FLy5sb2NhbC9zaGFyZS9vcGVudHVubmVsIiBdOyB0aGVuCiAgICBta2RpciAtcCAiJEhPTUUvdnBzL29wZW50dW5uZWwtYmFja3VwIgogICAgY3AgLWEgIiRIT01FLy5sb2NhbC9zaGFyZS9vcGVudHVubmVsLy4iICIkSE9NRS92cHMvb3BlbnR1bm5lbC1iYWNrdXAvIiAyPi9kZXYvbnVsbCB8fCB0cnVlCiAgICBjaG1vZCAtUiBnby1yd3ggIiRIT01FL3Zwcy9vcGVudHVubmVsLWJhY2t1cCIgMj4vZGV2L251bGwgfHwgdHJ1ZQogIGZpCn0KCnNlcnZpY2VfdXAoKSB7CiAgY2FzZSAiJCgiJE9DX0JJTiIgc2VydmljZSBzdGF0dXMgMj4vZGV2L251bGwgfCBoZWFkIC1uIDEgfHwgdHJ1ZSkiIGluCiAgICBodHRwOi8vKnxodHRwczovLyopIHJldHVybiAwIDs7CiAgICAqKSByZXR1cm4gMSA7OwogIGVzYWMKfQoKaGFzX3JlbW90ZSgpIHsKICBweXRob24zIC1jICdpbXBvcnQganNvbixzeXM7IGQ9anNvbi5sb2FkKG9wZW4oc3lzLmFyZ3ZbMV0pKTsgc3lzLmV4aXQoMCBpZiAoZC5nZXQoInJlbW90ZSIpIG9yIHt9KS5nZXQoInJvdXRlIikgZWxzZSAxKScgIiRIT01FLy5jb25maWcvb3BlbmNvZGUvc2VydmljZS5qc29uIiAyPi9kZXYvbnVsbAp9CgplbnN1cmVfc2VydmljZSgpIHsKICBpZiBzZXJ2aWNlX3VwOyB0aGVuCiAgICByZXR1cm4gMAogIGZpCiAgbG9nICJPcGVuQ29kZSBzZXJ2aWNlIG5vdCBydW5uaW5nOyBzdGFydGluZyIKICBpZiAiJE9DX0JJTiIgc2VydmljZSBzdGFydCA+PiIkT0NfTE9HIiAyPiYxOyB0aGVuCiAgICBsb2cgIk9wZW5Db2RlIHNlcnZpY2Ugc3RhcnQgY29tbWFuZCBjb21wbGV0ZWQiCiAgZWxzZQogICAgbG9nICJPcGVuQ29kZSBzZXJ2aWNlIHN0YXJ0IGZhaWxlZCAoc2VlICRPQ19MT0cpIgogIGZpCiAgZm9yIF8gaW4gJChzZXEgMSAzMCk7IGRvCiAgICBzZXJ2aWNlX3VwICYmIHJldHVybiAwCiAgICBzbGVlcCAxCiAgZG9uZQogIHJldHVybiAxCn0KCmVuc3VyZV9yZW1vdGUoKSB7CiAgaWYgaGFzX3JlbW90ZTsgdGhlbgogICAgcmV0dXJuIDAKICBmaQogIGxvZyAiT3BlblR1bm5lbCByZW1vdGUgbWlzc2luZzsgcnVubmluZyBwYWlyIC0tcmVtb3RlIC0teWVzIgogIGlmICIkT0NfQklOIiBwYWlyIC0tcmVtb3RlIC0teWVzID4+IiRQQUlSX0xPRyIgMj4mMTsgdGhlbgogICAgbG9nICJPcGVuVHVubmVsIHBhaXIgY29tcGxldGVkIgogIGVsc2UKICAgIGxvZyAiT3BlblR1bm5lbCBwYWlyIGZhaWxlZCAoc2VlICRQQUlSX0xPRykiCiAgZmkKICBiYWNrdXBfdHVubmVsCn0KCnJlc3RvcmVfdHVubmVsCm1rZGlyIC1wICIkSE9NRS92cHMiCiIkT0NfQklOIiBzZXJ2aWNlIHNldCBwYXNzd29yZCAiX19PQ19QQVNTV09SRF9fIiA+PiIkT0NfTE9HIiAyPiYxIHx8IHRydWUKIiRPQ19CSU4iIHNlcnZpY2Ugc2V0IGhvc3RuYW1lIDEyNy4wLjAuMSA+PiIkT0NfTE9HIiAyPiYxIHx8IHRydWUKCndoaWxlIHRydWU7IGRvCiAgaWYgZW5zdXJlX3NlcnZpY2U7IHRoZW4KICAgIGVuc3VyZV9yZW1vdGUKICBmaQogIHNsZWVwIDMwCmRvbmUK').decode().replace('__OC_PASSWORD__', pw).encode()
-          opencode_json = base64.b64decode('ewogICIkc2NoZW1hIjogImh0dHBzOi8vb3BlbmNvZGUuYWkvY29uZmlnLmpzb24iLAogICJtb2RlbCI6ICJvcGVuY29kZS9kZWVwc2Vlay12NC4xLWZsYXNoLWZyZWUiLAogICJhZ2VudHMiOiB7CiAgICAiYnVpbGQiOiB7CiAgICAgICJtb2RlbCI6ICJvcGVuY29kZS9kZWVwc2Vlay12NC4xLWZsYXNoLWZyZWUjbWF4IgogICAgfSwKICAgICJwbGFuIjogewogICAgICAibW9kZWwiOiAib3BlbmNvZGUvZGVlcHNlZWstdjQuMS1mbGFzaC1mcmVlI21heCIKICAgIH0KICB9Cn0K')
-
-          ok1 = upload('studios/ai/vps/run-service.sh', run_service)
-          ok2 = upload('studios/ai/.config/opencode/opencode.json', opencode_json)
-          print('UPLOADED', ok1, ok2)
-
-          for p, needles in [
-              ('studios/ai/vps/run-service.sh', ['pair --remote --yes', 'service set password']),
-              ('studios/ai/.config/opencode/opencode.json', ['deepseek-v4.1-flash-free']),
-          ]:
+          def blob(p, tag=None, limit=None):
               ep = urllib.parse.quote(p, safe='/')
-              st, b = api('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-              txt = b.decode('utf-8', 'replace')
-              print('VERIFY', p, st, len(b), all(n in txt for n in needles), 'plugins' in txt)
+              st, b = get(f'/v1/projects/{proj}/artifacts/blobs/{ep}')
+              print('BLOB', p, st, 'size', len(b))
+              if st == 200 and tag:
+                  data = b[-limit:] if limit else b
+                  enc_chunks(tag, data)
+
+          def tree(p):
+              ep = urllib.parse.quote(p, safe='/')
+              st, b = get(f'/v1/projects/{proj}/artifacts/trees/{ep}')
+              print('TREE', p, st, b[:900].decode('utf-8', 'replace').replace('\n', ' '))
+
+          tree('studios/ai/vps')
+          tree('studios/ai/vps/opentunnel-backup')
+          tree('studios/ai/vps/opentunnel-backup/default')
+          blob('studios/ai/.config/opencode/service.json', 'service.json')
+          blob('studios/ai/vps/opentunnel-backup/default/tunnel.json', 'tunnel.json')
+          blob('studios/ai/vps/pair.log', 'pair.log', limit=2500)
+          blob('studios/ai/vps/service.log', 'service.log', limit=2000)
+          blob('studios/ai/vps/opencode-service.log', 'oc-service.log', limit=2000)
           PY
