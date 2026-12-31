@@ -7,7 +7,7 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe login token APIs
+      - name: Probe artifacts trees and config
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
@@ -20,7 +20,7 @@ jobs:
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
 
-          def call(method, path, body=None, raw=False):
+          def call(method, path, body=None):
               data = json.dumps(body).encode() if body is not None else None
               req = urllib.request.Request(base + path, data=data, method=method, headers={
                   'Authorization': 'Bearer ' + tok,
@@ -30,33 +30,22 @@ jobs:
               })
               try:
                   with urllib.request.urlopen(req, timeout=30) as r:
-                      b = r.read()
-                      return r.status, (b if raw else b.decode('utf-8', 'replace'))
+                      return r.status, r.read().decode('utf-8', 'replace')
               except urllib.error.HTTPError as e:
-                  b = e.read()
-                  return e.code, (b if raw else b.decode('utf-8', 'replace'))
+                  return e.code, e.read().decode('utf-8', 'replace')
               except Exception as e:
                   return -1, str(e)
 
-          st, b = call('GET', f'/v1/projects/{proj}/cloudspaces/{cs}')
-          print('CS', st, b[:800].replace('\n', ' '))
-          if st == 200:
-              d = json.loads(b)
-              print('CODE_STATUS', json.dumps(d.get('codeStatus'))[:1200])
+          st, b = call('GET', '/v1/config')
+          print('CONFIG', st, b[:1500].replace('\n', ' '))
 
-          st, b = call('POST', f'/v1/projects/{proj}/cloudspaces/{cs}/execute', {'command': 'echo EXECOK', 'detached': True})
-          print('EXEC', st, b[:800].replace('\n', ' '))
-
-          st, b = call('GET', f'/v1/projects/{proj}/endpoints?cloudspaceId={cs}')
-          print('ENDPOINTS', st, b[:300].replace('\n', ' '))
-
-          for p in ['teamspace/studios/this_studio/.config/opencode', '.config/opencode', '~/.config/opencode']:
+          for p in ['', 'teamspace/studios/this_studio/.config/opencode', 'teamspace/studios/this_studio', '.config/opencode', 'studios/this_studio/.config/opencode']:
               ep = urllib.parse.quote(p, safe='/')
-              st, b = call('GET', f'/v1/projects/{proj}/artifacts/cloudspaces/{cs}/trees/{ep}')
-              print('TREE', p, st, b[:400].replace('\n', ' '))
+              st, b = call('GET', f'/v1/projects/{proj}/artifacts/trees/{ep}')
+              print('PTREE', repr(p), st, b[:600].replace('\n', ' '))
 
-          for p in ['teamspace/studios/this_studio/.config/opencode/service.json', '.config/opencode/service.json']:
+          for p in ['teamspace/studios/this_studio/.config/opencode/service.json', 'studios/this_studio/.config/opencode/service.json', '.config/opencode/service.json']:
               ep = urllib.parse.quote(p, safe='/')
-              st, b = call('GET', f'/v1/projects/{proj}/artifacts/cloudspaces/{cs}/blobs/{ep}')
-              print('BLOB', p, st, b[:300].replace('\n', ' '))
+              st, b = call('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
+              print('PBLOB', p, st, b[:300].replace('\n', ' '))
           PY
