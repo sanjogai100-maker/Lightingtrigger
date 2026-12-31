@@ -7,7 +7,7 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Test app URL auth
+      - name: Probe auth endpoints
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
@@ -15,22 +15,43 @@ jobs:
           import json, os, urllib.request, urllib.error, urllib.parse
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           token = login['access_token']
-          app = 'https://7501-01mb3zcwg1hvjgqs3224paeh8r-app.studios.litng.ai/'
-          tests = [
-              ('none', {}),
-              ('bearer', {'Authorization': 'Bearer ' + token}),
-              ('cookie_session', {'Cookie': 'session=' + token}),
-              ('cookie_lightning_session', {'Cookie': 'lightning_session=' + token}),
-              ('cookie_token', {'Cookie': 'token=' + token}),
-              ('x_lightning_api_key', {'X-Lightning-API-Key': token}),
-          ]
-          for name, headers in tests:
-              req = urllib.request.Request(app, headers={'User-Agent': 'Mozilla/5.0', **headers})
+          refresh = login.get('refresh_token', '')
+          base = 'https://platform.lightning.ai'
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener = urllib.request.build_opener(NoRedirect)
+          def show_cookie(label, resp):
+              for k, v in resp.headers.items():
+                  if k.lower() == 'set-cookie':
+                      parts = v.split(';')
+                      print(label, 'SETCOOKIE', parts[0].split('=',1)[0], ';'.join(parts[1:])[:120])
+              print(label, 'STATUS', resp.status, 'LOCATION', resp.headers.get('Location', '')[:150])
+          for label, t in [('access', token), ('refresh', refresh)]:
+              if not t: continue
+              url = base + '/v1/auth/login-token?t=' + urllib.parse.quote(t)
               try:
-                  with urllib.request.urlopen(req) as r:
-                      b = r.read(200)
-                      print(name, r.status, r.headers.get('content-type'), b[:100])
+                  with opener.open(urllib.request.Request(url), timeout=20) as r:
+                      show_cookie(label, r)
               except urllib.error.HTTPError as e:
-                  b = e.read(150)
-                  print(name, e.code, b[:120])
+                  print(label, 'HTTP', e.code, 'LOCATION', e.headers.get('Location','')[:150])
+                  show_cookie(label, e)
+                  print(label, 'body', e.read(200))
+          # test bearer auth on ssh-keys GET
+          req = urllib.request.Request(base + '/v1/ssh-keys', headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
+          try:
+              with urllib.request.urlopen(req) as r:
+                  d = json.loads(r.read())
+                  print('list keys status', r.status, 'keys', list(d.keys()) if isinstance(d, dict) else type(d).__name__)
+          except urllib.error.HTTPError as e:
+              print('list keys HTTP', e.code, e.read(250))
+          # workload token probe
+          body = json.dumps({}).encode()
+          req = urllib.request.Request(base + '/v1/auth/workload-token', data=body, method='POST', headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+          try:
+              with urllib.request.urlopen(req) as r:
+                  d = json.loads(r.read())
+                  print('workload token status', r.status, 'keys', list(d.keys()) if isinstance(d, dict) else type(d).__name__)
+          except urllib.error.HTTPError as e:
+              print('workload token HTTP', e.code, e.read(250))
           PY
