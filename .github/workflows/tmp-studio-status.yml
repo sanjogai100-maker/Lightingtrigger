@@ -64,7 +64,7 @@ jobs:
           echo "=== studio get (json) ==="
           lightning studio get "$STUDIO_NAME" --teamspace "$LIGHTNING_TEAMSPACE" -o json || true
           echo "=== studio run probe ==="
-          lightning studio run "$STUDIO_NAME" --teamspace "$LIGHTNING_TEAMSPACE" 'hostname; uptime; whoami' 2>&1 || true
+          lightning studio run "$STUDIO_NAME" 'hostname; uptime; whoami; ls -la ~/vps 2>&1 | head -20' 2>&1 || true
           echo "=== studio files list probe ==="
           lightning studio files list "$STUDIO_NAME" --teamspace "$LIGHTNING_TEAMSPACE" 2>&1 || true
 
