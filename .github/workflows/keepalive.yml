@@ -22,7 +22,6 @@ jobs:
     env:
       LIGHTNING_TEAMSPACE: default-project
       STUDIO_NAME: ai
-      LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,14 +32,30 @@ jobs:
           curl -LsSf https://lightning.ai/cli/install.sh | env LIGHTNING_CLI_NO_MODIFY_PATH=1 sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Check credentials
+      - name: Configure Lightning credentials
+        env:
+          LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+          LIGHTNING_API_KEY: ${{ secrets.LIGHTNING_API_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${LIGHTNING_API_KEY:-}" ]; then
-            echo "::error::Missing repository secret LIGHTNING_API_KEY."
+          if [ -n "${LIGHTNING_LOGIN_JSON:-}" ]; then
+            echo "Using repository secret LIGHTNING_LOGIN_JSON."
+            mkdir -p "$HOME/.lightning"
+            printf '%s' "$LIGHTNING_LOGIN_JSON" > "$HOME/.lightning/login.json"
+            chmod 600 "$HOME/.lightning/login.json"
+            echo "CREDENTIAL_MODE=login" >> "$GITHUB_ENV"
+          elif [ -n "${LIGHTNING_API_KEY:-}" ]; then
+            echo "Using repository secret LIGHTNING_API_KEY."
+            {
+              echo "LIGHTNING_API_KEY<<__LIGHTNING_API_KEY_EOF__"
+              printf '%s\n' "$LIGHTNING_API_KEY"
+              echo "__LIGHTNING_API_KEY_EOF__"
+            } >> "$GITHUB_ENV"
+            echo "CREDENTIAL_MODE=apikey" >> "$GITHUB_ENV"
+          else
+            echo "::error::Missing repository secret: set LIGHTNING_LOGIN_JSON (preferred; can start a private Studio) or LIGHTNING_API_KEY."
             exit 1
           fi
-          echo "Using repository secret LIGHTNING_API_KEY."
 
       - name: Restart Studio and wait until running
         run: |
@@ -71,7 +86,7 @@ jobs:
 
           status="$(get_status)"
           if [ -z "$status" ]; then
-            echo "::error::Could not read Studio status. Check LIGHTNING_API_KEY and teamspace."
+            echo "::error::Could not read Studio status. Check Lightning credentials and teamspace."
             exit 1
           fi
           echo "Initial Studio status: $status"
@@ -110,6 +125,26 @@ jobs:
 
           echo "Final Studio status:"
           lightning studio status "$STUDIO_NAME"
+
+      - name: Persist refreshed Lightning login
+        if: always()
+        env:
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${CREDENTIAL_MODE:-}" != "login" ]; then
+            exit 0
+          fi
+          if [ ! -s "$HOME/.lightning/login.json" ]; then
+            exit 0
+          fi
+          if [ -z "${GH_SECRETS_TOKEN:-}" ]; then
+            echo "::error::Lightning login was used, but GH_SECRETS_TOKEN is missing. Add a fine-grained PAT with Secrets: Read and write so the rotated refresh token can be saved."
+            exit 1
+          fi
+          export GH_TOKEN="$GH_SECRETS_TOKEN"
+          gh secret set LIGHTNING_LOGIN_JSON --repo "$GITHUB_REPOSITORY" < "$HOME/.lightning/login.json"
+          echo "Persisted refreshed Lightning login to LIGHTNING_LOGIN_JSON."
 
       - name: Keep public-repo schedule active
         # GitHub disables scheduled workflows in public repos after 60 days
