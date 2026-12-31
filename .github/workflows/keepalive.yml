@@ -1,14 +1,12 @@
 name: Lightning Studio Keepalive
 
 on:
-  schedule:
-    - cron: '0 */3 * * *'
   repository_dispatch:
     types: [restart-studio]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: lightning-studio-keepalive
@@ -145,22 +143,3 @@ jobs:
           export GH_TOKEN="$GH_SECRETS_TOKEN"
           gh secret set LIGHTNING_LOGIN_JSON --repo "$GITHUB_REPOSITORY" < "$HOME/.lightning/login.json"
           echo "Persisted refreshed Lightning login to LIGHTNING_LOGIN_JSON."
-
-      - name: Keep public-repo schedule active
-        # GitHub disables scheduled workflows in public repos after 60 days
-        # without repository activity. Touch a marker file once a month so the
-        # schedule stays enabled without manual intervention.
-        run: |
-          set -euo pipefail
-          MONTH="$(date -u +%Y-%m)"
-          MARKER=".github/keepalive-activity"
-          if [ -f "$MARKER" ] && [ "$(cat "$MARKER")" = "$MONTH" ]; then
-            echo "Activity marker already updated for $MONTH."
-            exit 0
-          fi
-          printf '%s\n' "$MONTH" > "$MARKER"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add "$MARKER"
-          git commit -m "Keep scheduled workflow active ($MONTH)"
-          git push
