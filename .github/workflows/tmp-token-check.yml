@@ -1,0 +1,19 @@
+name: tmp-token-check
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check GH_SECRETS_TOKEN expiry
+        env:
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_SECRETS_TOKEN:-}" ]; then echo "GH_SECRETS_TOKEN missing"; exit 0; fi
+          echo "--- GH_SECRETS_TOKEN /user headers ---"
+          curl -sS -D - -o /dev/null -H "Authorization: Bearer $GH_SECRETS_TOKEN" https://api.github.com/user | grep -i -E "^HTTP/|github-authentication-token-expiration|x-oauth-scopes|access-control-expose-headers" || true
+          echo "--- repo access ---"
+          curl -sS -o /dev/null -w "repo HTTP %{http_code}\n" -H "Authorization: Bearer $GH_SECRETS_TOKEN" "https://api.github.com/repos/${GITHUB_REPOSITORY}"
