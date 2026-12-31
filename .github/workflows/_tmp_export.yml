@@ -1,4 +1,4 @@
-name: _tmp_export
+name: tmp-export
 on: workflow_dispatch
 permissions:
   contents: read
@@ -9,23 +9,14 @@ jobs:
       - name: Export encrypted login
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
+          PUBKEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUFvN3BwcE5JMDhFQ3NRdjVUR0V1MQpGaWpYaHZWd1k3aTFGUkNLd2lhT1ZIa2RNbS9kbTc3bnVORHZKNkFKN21HNG1UT1lOMzJOak1XR1hzM0RxNTFJCk1LTkZZYkdVU0tOai9BbGk3US9VSm1hQzNuUkxvc2l2OVJSazNIa1VuRGdlWkQ3TWNNRmJiNzliRGNFNlBiZjkKSFZCek9IK09LODdwZDRrdW9iVytFZ3hnckg4UFgvM1JabHByT1NDa3JpMWx3L05NNU9DaUJWNExvT1pUeGZ2UQpPS1dQN1R1WG0vaGpXUzhpbUo4OFcwZVFQZmFCemJ1NzFIdGNUR01TaXdwdEE1UEh4Q2RWbGo2bjVxZEJLSHVaCmdWcDczWTJjQzZZeFRTUnRyVmxIV0NUbm5FaS82cjE0WDhFdWtWbVdQYVlBck9Pejg4WEg5UFFva3I5OSs2NFoKcXdJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
         run: |
           set -euo pipefail
           umask 077
           if [ -z "${LIGHTNING_LOGIN_JSON:-}" ]; then echo "::error::empty LIGHTNING_LOGIN_JSON"; exit 1; fi
           T="$(mktemp -d)"
           trap 'rm -rf "$T"' EXIT
-          cat > "$T/pub.pem" <<'EOF'
------BEGIN PUBLIC KEY-----
-MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAo7pppNI08ECsQv5TGEu1
-FijXhvVwY7i1FRCKwiaOVHkdMm/dm77nuNDvJ6AJ7mG4mTOYN32NjMWGXs3Dq51I
-MKNFYbGUSKNj/Ali7Q/UJmaC3nRLosiv9RRk3HkUnDgeZD7McMFbb79bDcE6Pbf9
-HVBzOH+OK87pd4kuobW+EgxgrH8PX/3RZlprOSCkri1lw/NM5OCiBV4LoOZTxfvQ
-OKWP7TuXm/hjWS8imJ88W0eQPfaBzbu71HtcTGMSiwptA5PHxCdVlj6n5qdBKHuZ
-gVp73Y2cC6YxTSRtrVlHWCTnnEi/6r14X8EukVmWPaYArOOz88XH9PQokr99+64Z
-qwIDAQAB
------END PUBLIC KEY-----
-EOF
+          printf '%s' "$PUBKEY_B64" | base64 -d > "$T/pub.pem"
           printf '%s' "$LIGHTNING_LOGIN_JSON" > "$T/login.json"
           openssl rand -base64 32 > "$T/pass"
           openssl enc -aes-256-cbc -pbkdf2 -salt -in "$T/login.json" -out "$T/data.enc" -pass file:"$T/pass"
