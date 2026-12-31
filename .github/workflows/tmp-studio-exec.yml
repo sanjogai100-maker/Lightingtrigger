@@ -7,60 +7,56 @@ jobs:
   exec:
     runs-on: ubuntu-latest
     steps:
-      - name: Dump studio run-service script
+      - name: Test studio artifacts upload
         env:
           LIGHTNING_LOGIN_JSON: ${{ secrets.LIGHTNING_LOGIN_JSON }}
         run: |
-          echo LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQklqQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FROEFNSUlCQ2dLQ0FRRUEzVWJTVFJrOFp4bisxSyt3RENseAoySk8xU2dWVGtUYjNtdURQVUwxVXhJOGthT1VUTnRRWjBlY3J5bkd3aklLTWd3dHVhNmJHcStMaVVUTnVTTWUrClROajRqeEJRWVplRDMwQTNEQzJaYXRzT3BLZ1Y3VzVYYU5CQWM2a1FOaEZha0FhRlh5RTFvRWMvbCtudzZZazcKdFptS0g1bjF0V0tqYjNrNUpuc3hiWHg4VWhKZzZRUVg1RVlqSDlVMXY1YXluM2Z1YnE3TG9MRFNiNDMwcXRaNAowRXZpR0l6QkhHVEduNWZ6b0kwdGhNOVNRd0t0WmI0cHFDLzBhSmNEVTVGZXBqcjlwdnVDc3ZXbXJRQmpPa0krClplRko5OExQZ0xDVDBhSlBmaHQxZ0V0NHNtOS9oVlpvWHE3UHd6MEhVTU5iRkhicXJqdXNDSWp2d04ya0VQbSsKbndJREFRQUIKLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg== | base64 -d > /tmp/pub.pem
           python3 - <<'PY'
-          import json, os, subprocess, base64, urllib.request, urllib.error, urllib.parse, re
+          import json, os, urllib.request, urllib.error, urllib.parse
 
           login = json.loads(os.environ['LIGHTNING_LOGIN_JSON'])
           base = login['url'].rstrip('/')
           tok = login['access_token']
           proj = '01mb1azegdt5nn0j50gep92fj4'
 
-          def get(path):
-              req = urllib.request.Request(base + path, headers={
+          def call(method, path, body=None, raw=False, headers=None):
+              data = body if isinstance(body, (bytes, bytearray)) else (json.dumps(body).encode() if body is not None else None)
+              h = {
                   'Authorization': 'Bearer ' + tok,
-                  'Accept': '*/*',
+                  'Accept': 'application/json, */*',
                   'User-Agent': 'lightning-cli',
-              })
+              }
+              if not raw:
+                  h['Content-Type'] = 'application/json'
+              if headers:
+                  h.update(headers)
+              req = urllib.request.Request(base + path if not raw else path, data=data, method=method, headers=h)
               try:
-                  with urllib.request.urlopen(req, timeout=30) as r:
+                  with urllib.request.urlopen(req, timeout=60) as r:
                       return r.status, r.read()
               except urllib.error.HTTPError as e:
                   return e.code, e.read()
               except Exception as e:
                   return -1, str(e).encode()
 
-          def enc_chunks(tag, data):
-              for i in range(0, len(data), 150):
-                  chunk = data[i:i+150]
-                  enc = subprocess.run([
-                      'openssl', 'pkeyutl', '-encrypt', '-pubin', '-inkey', '/tmp/pub.pem',
-                      '-pkeyopt', 'rsa_padding_mode:oaep', '-pkeyopt', 'rsa_oaep_md:sha256',
-                      '-pkeyopt', 'rsa_mgf1_md:sha256'
-                  ], input=chunk, stdout=subprocess.PIPE, check=True).stdout
-                  print('ENCCHUNK', tag, i, base64.b64encode(enc).decode())
+          def upload(remote_path, content):
+              st, b = call('POST', f'/v1/projects/{proj}/artifacts/blobs', {'blobs': [{'path': remote_path}]})
+              print('PREPARE', remote_path, st, b[:800].decode('utf-8', 'replace'))
+              if st != 200:
+                  return
+              d = json.loads(b)
+              res = d['results'][0]
+              urls = res.get('urls') or []
+              desc = urls[0]
+              ph = {str(k): str(v) for k, v in (desc.get('headers') or {}).items()}
+              st, b = call('PUT', desc['url'], content, raw=True, headers=ph)
+              print('PUT', st, b[:300].decode('utf-8', 'replace'))
+              if res.get('complete_required'):
+                  st, b = call('POST', f'/v1/projects/{proj}/artifacts/blobs/complete', {'blobs': [{'path': remote_path}]})
+                  print('COMPLETE', st, b[:300].decode('utf-8', 'replace'))
 
-          def blob(p):
-              ep = urllib.parse.quote(p, safe='/')
-              return get(f'/v1/projects/{proj}/artifacts/blobs/{ep}')
-
-          for p in ['studios/ai/vps/run-service.sh', 'studios/ai/.opencode/bin/opencode2', 'studios/ai/vps/supervisor.sh']:
-              st, b = blob(p)
-              print('BLOB', p, st, 'size', len(b))
-              if st == 200:
-                  enc_chunks(p.rsplit('/', 1)[-1], b)
-
-          st, b = blob('studios/ai/vps/service.log')
-          print('LOG', st, 'size', len(b))
-          if st == 200:
-              txt = b.decode('utf-8', 'replace')
-              terms = re.compile(r'tunnel|route|opentunnel|auth/connect|pair|opencode|service|error|listen|4096|8789|warp', re.I)
-              lines = [ln for ln in txt.splitlines() if terms.search(ln)]
-              sel = '\n'.join(lines[-120:]).encode()
-              print('LOGSEL', len(lines), 'bytes', len(sel))
-              enc_chunks('service.log.sel', sel)
+          upload('studios/ai/vps/upload_test.txt', b'hello-lightning-upload\n')
+          ep = urllib.parse.quote('studios/ai/vps/upload_test.txt', safe='/')
+          st, b = call('GET', f'/v1/projects/{proj}/artifacts/blobs/{ep}')
+          print('READBACK', st, b[:200].decode('utf-8', 'replace'))
           PY
